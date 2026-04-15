@@ -1,0 +1,285 @@
+---
+title: "Build and register custom metadata types in Apache Hop"
+description: "Build reusable Hop metadata objects with @HopMetadata and @HopMetadataProperty — with JSON serialization and Metadata perspective GUI integration."
+---
+
+Hop's **metadata plugin** system lets you define new kinds of named, shareable configuration objects — things like connection details, partition schemas, or run configurations. These objects appear in the **Metadata** perspective of the Hop GUI, are serialized as JSON files inside the project's `metadata/` folder, and can be referenced by pipelines, workflows, and other metadata objects by name. Any Plain Old Java Object can serve as a starting point.
+
+## What metadata plugins are
+
+Built-in examples of metadata types you already use in Hop include:
+
+- **Relational database connections** (`DatabaseMeta`) — stores JDBC connection parameters, dialect, and credentials.
+- **Pipeline run configurations** (`PipelineRunConfiguration`) — points to an execution engine and its settings.
+- **Partition schemas** (`PartitionSchema`) — defines how pipeline transforms can be partitioned for parallel execution.
+- **Server connections** (`HopServer`) — stores host, port, and credentials for a remote Hop server.
+
+When you create a metadata plugin, your type gets its own folder in the `metadata/` directory, its own icon in the Metadata perspective tree, and a dedicated editor dialog for viewing and modifying instances.
+
+## The `@HopMetadata` annotation
+
+Place `@HopMetadata` on your class to signal to Hop's `MetadataPluginType` that this class represents a new metadata type. Here is the annotation as used on the real `PartitionSchema` class:
+
+```java
+@HopMetadata(
+    key = "partition",
+    name = "i18n::PartitionSchema.name",
+    description = "i18n::PartitionSchema.description",
+    image = "ui/images/partition_schema.svg",
+    documentationUrl = "/metadata-types/partition-schema.html",
+    hopMetadataPropertyType = HopMetadataPropertyType.PARTITION_SCHEMA)
+public class PartitionSchema extends HopMetadataBase implements Cloneable, IHopMetadata {
+  // ...
+}
+```
+
+| Attribute | Description |
+|---|---|
+| `key` | Unique identifier and the **folder name** used when serializing instances to JSON. Once set, never change — existing metadata files will break. |
+| `name` | Human-readable type name shown in the Metadata perspective tree. |
+| `description` | Tooltip or extended description in the GUI. |
+| `image` | Path to an SVG icon for this type in the Metadata perspective. |
+| `documentationUrl` | URL for the **?** help button. |
+| `hopMetadataPropertyType` | Optional enum value used to tag certain well-known types for special engine handling (e.g. `PARTITION_SCHEMA`, `DATABASE_CONNECTION`). Omit for custom types. |
+
+## The `IHopMetadata` interface and `HopMetadataBase`
+
+Your class must implement `IHopMetadata`. The easiest way is to extend `HopMetadataBase`, which provides the mandatory `name` field (a `String`) and its getter/setter:
+
+```java
+public class MyConnectionConfig extends HopMetadataBase implements Cloneable, IHopMetadata {
+  // HopMetadataBase already provides:
+  //   protected String name;
+  //   public String getName() { return name; }
+  //   public void setName(String name) { this.name = name; }
+}
+```
+
+Every metadata type **must** have a `name` property of type `String`. This is the unique key under which instances are stored and referenced.
+
+## Annotating properties with `@HopMetadataProperty`
+
+Every field you want persisted to JSON must carry `@HopMetadataProperty`. Fields without this annotation are ignored during serialization.
+
+```java
+@HopMetadata(
+    key = "my-connection",
+    name = "My Connection",
+    description = "A sample connection metadata type",
+    image = "ui/images/connection.svg")
+public class MyConnectionConfig extends HopMetadataBase implements Cloneable, IHopMetadata {
+
+  @HopMetadataProperty(key = "host")
+  private String host;
+
+  @HopMetadataProperty(key = "port")
+  private int port;
+
+  @HopMetadataProperty(key = "username")
+  private String username;
+
+  // password = true triggers TwoWayPasswordEncoder encryption in the JSON file
+  @HopMetadataProperty(key = "password", password = true)
+  private String password;
+
+  @HopMetadataProperty(key = "use_ssl")
+  private boolean useSsl;
+
+  @HopMetadataProperty(key = "tags")
+  private List<String> tags;
+
+  public MyConnectionConfig() {
+    port = 5432;
+    useSsl = false;
+    tags = new ArrayList<>();
+  }
+
+  @Override
+  public MyConnectionConfig clone() {
+    try { return (MyConnectionConfig) super.clone(); }
+    catch (CloneNotSupportedException e) { throw new RuntimeException(e); }
+  }
+
+  // ... getters and setters ...
+}
+```
+
+### Supported `@HopMetadataProperty` attributes
+
+| Attribute | Type | Description |
+|---|---|---|
+| `key` | `String` | JSON key name. Defaults to the Java field name if omitted. |
+| `password` | `boolean` | Encode the `String` field using the metadata provider's `TwoWayPasswordEncoder`. Use for credentials. |
+| `storeWithName` | `boolean` | Store only the `name` of another `IHopMetadata` object instead of inlining all of its properties. Use when referencing shared metadata by name (e.g. a database connection reference). |
+
+### Supported field types
+
+Hop's serialization engine handles these types automatically, with no custom converters required:
+
+- `String` (optionally encrypted with `password = true`)
+- `int` / `Integer`, `long` / `Long`, `boolean` / `Boolean`
+- `java.util.Date`
+- `java.util.Map<String, String>`
+- `java.util.List<T>` where T is any supported type
+- Any enum (serialized by its `.name()`)
+- Nested POJOs with their own `@HopMetadataProperty` fields
+
+## JSON serialization
+
+Instances of your metadata type are stored as individual JSON files under the project `metadata/` folder. The `key` attribute of `@HopMetadata` determines the subdirectory:
+
+```
+project/
+└── metadata/
+    └── my-connection/
+        ├── production-db.json
+        └── staging-db.json
+```
+
+A serialized instance looks like:
+
+```json
+{
+  "name": "production-db",
+  "host": "db.example.com",
+  "port": 5432,
+  "username": "hop_user",
+  "password": "Encrypted 2be98afc86aa7f2e4bb18bd63c99dbdde",
+  "use_ssl": true,
+  "tags": ["production", "postgres"]
+}
+```
+
+<Note>
+Use `SerializableMetadataProvider` when you need to bundle an entire metadata collection into a single JSON string — for example, to send it to a remote Hop server with the pipeline execution request.
+</Note>
+
+## Referencing metadata from code
+
+When you need to load or resolve a metadata instance at runtime (inside a transform or action), use the `IHopMetadataProvider`:
+
+```java
+// Get a serializer for your type
+IHopMetadataSerializer<MyConnectionConfig> serializer =
+    metadataProvider.getSerializer(MyConnectionConfig.class);
+
+// Load a specific instance by name
+MyConnectionConfig config = serializer.load("production-db");
+
+// List all available instances
+List<String> names = serializer.listObjectNames();
+
+// Save a new or updated instance
+serializer.save(config);
+```
+
+The `metadataProvider` is available on both `BaseTransformMeta` and `ActionBase` as a field, so you can call it directly from `init()` or `execute()`.
+
+## Creating an editor class
+
+To let users create and edit metadata instances in the Hop GUI, you need an editor class. The Metadata perspective looks for it by convention:
+
+- If your metadata class is `org.apache.hop.mypackage.MyConnectionConfig`, Hop first looks for `org.apache.hop.mypackage.MyConnectionConfigEditor`.
+- As a fallback, it also checks the `org.apache.hop.ui` package mirror: `org.apache.hop.ui.mypackage.MyConnectionConfigEditor`.
+
+Your editor class extends `MetadataEditor<MyConnectionConfig>`:
+
+```java
+package org.apache.hop.ui.mypackage;
+
+import org.apache.hop.ui.core.metadata.MetadataEditor;
+import org.apache.hop.ui.hopgui.HopGui;
+import org.eclipse.swt.widgets.Composite;
+
+public class MyConnectionConfigEditor extends MetadataEditor<MyConnectionConfig> {
+
+  // SWT widgets
+  private Text wHost;
+  private Text wPort;
+  private Text wUsername;
+  private Text wPassword;
+
+  public MyConnectionConfigEditor(HopGui hopGui,
+      MetadataManager<MyConnectionConfig> manager,
+      MyConnectionConfig metadata) {
+    super(hopGui, manager, metadata);
+  }
+
+  @Override
+  public void createControl(Composite parent) {
+    // Build SWT controls on 'parent' (which has a FormLayout set)
+    // ...
+    wHost = new Text(parent, SWT.SINGLE | SWT.BORDER);
+    // ... add labels, set FormData layout attachments ...
+  }
+
+  @Override
+  public void setWidgetsContent() {
+    MyConnectionConfig config = getMetadata();
+    wHost.setText(config.getHost() != null ? config.getHost() : "");
+    wPort.setText(String.valueOf(config.getPort()));
+    wUsername.setText(config.getUsername() != null ? config.getUsername() : "");
+    wPassword.setText(config.getPassword() != null ? config.getPassword() : "");
+  }
+
+  @Override
+  public void getWidgetsContent(MyConnectionConfig config) {
+    config.setHost(wHost.getText());
+    config.setPort(Integer.parseInt(wPort.getText()));
+    config.setUsername(wUsername.getText());
+    config.setPassword(wPassword.getText());
+  }
+
+  @Override
+  public void save() throws HopException {
+    getWidgetsContent(getMetadata());
+    super.save();
+  }
+
+  @Override
+  public void setFocus() {
+    wHost.setFocus();
+  }
+}
+```
+
+### MetadataEditor methods
+
+| Method | When to implement | Purpose |
+|---|---|---|
+| `createControl(Composite parent)` | Required | Build the SWT widget tree inside the given composite. The parent already has a `FormLayout` applied. |
+| `setWidgetsContent()` | Required | Read values from `getMetadata()` and push them into the widgets. Called when the editor opens. |
+| `getWidgetsContent(T metadata)` | Required | Read widget values and set them on the passed metadata object. Called before saving. |
+| `save()` | Recommended | Validate settings, call `getWidgetsContent()`, then call `super.save()`. |
+| `setFocus()` | Recommended | Give keyboard focus to the first input widget. |
+| `createButtonsForButtonBar(Composite parent)` | Optional | Add extra action buttons (e.g. **Test connection**) to the bottom button bar. |
+
+<Tip>
+Keep your metadata class and its editor class in **separate Maven modules** — one for the core logic and one for the SWT UI. This lets the metadata type be used in headless (server) contexts without pulling in the SWT dependency.
+</Tip>
+
+## How metadata types appear in the GUI
+
+Once Hop discovers your `@HopMetadata` class, it appears automatically in the **Metadata** perspective:
+
+- A new node appears in the left-side tree under your `name`.
+- Users can right-click the node to **create**, **edit**, **duplicate**, or **delete** instances.
+- Instances are listed as children of the type node, identified by their `name` field.
+- Clicking an instance opens your `MetadataEditor` in the main editor area.
+
+<Info>
+If your metadata type is part of the core Hop engine (not a plugin in `plugins/`), declare it in `engine/src/main/resources/hop-metadata-plugins.xml` so it is discovered via XML rather than folder scanning.
+</Info>
+
+## Using interfaces for polymorphic metadata
+
+When a metadata field can hold one of several concrete implementations (similar to how `DatabaseMeta` supports many database types), annotate the field's interface with `@HopMetadataObject`:
+
+```java
+@HopMetadataObject(objectFactory = MyProtocolFactory.class)
+public interface IMyProtocol {
+  String getProtocolId();
+}
+```
+
+Implement `IHopMetadataObjectFactory` to provide `createObject(String id, Object parent)` and `getObjectId(Object object)` methods. The serializer calls these to reconstruct the correct concrete type from the stored ID.

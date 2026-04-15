@@ -1,0 +1,137 @@
+---
+title: "Apache Hop workflow run configurations: local and remote"
+description: "Set up local and remote workflow run configurations in Apache Hop, including transaction mode, safe mode, and Hop Server resource export settings."
+---
+
+Run configurations decouple the design of a workflow from its execution environment. A workflow file (`.hwf`) defines *what* the workflow does; a run configuration defines *where* and *how* it runs. This separation lets you develop locally and deploy to a remote server without modifying the workflow itself.
+
+Run configurations are stored as **Hop Metadata** items, scoped to your project. Each configuration has a name, an optional description, and an engine type. Once created, a run configuration appears in the run dialog every time you execute a workflow and can also be referenced by `Pipeline` and `Workflow` actions inside other workflows.
+
+## Creating a run configuration
+
+<Steps>
+  <Step title="Open the run dialog">
+    With a workflow open in the editor, click the **Run** button in the toolbar or press **F9**.
+  </Step>
+  <Step title="Create a new configuration">
+    Click **New** next to the **Workflow run configuration** field. The run configuration dialog opens.
+  </Step>
+  <Step title="Name the configuration and choose an engine">
+    Enter a name (for example, `Local workflow`) and an optional description. Select the engine type from the **Engine type** dropdown. Available engines are described below.
+  </Step>
+  <Step title="Configure engine-specific settings">
+    Fill in any settings specific to the chosen engine type, then click **OK**. The new configuration is saved as metadata and is immediately available in the run dialog.
+  </Step>
+</Steps>
+
+## Common options
+
+All run configurations share these base options regardless of engine type:
+
+| Option | Description |
+|---|---|
+| **Name** | A unique name for this run configuration. Referenced by workflow run dialogs and by `Workflow` actions. |
+| **Description** | Optional free-text description. |
+| **Execution information location** | An optional metadata item that specifies where Hop stores execution history and logging for this configuration. |
+| **Engine type** | Selects the runtime engine. Determines which additional options are shown. |
+
+## Engine types
+
+<Tabs>
+  <Tab title="Local workflow engine">
+    The local workflow engine runs your workflow on the same machine where Hop GUI or `hop-run` is executing. It is the default choice for development and for production runs on a single machine.
+
+    ### Local engine options
+
+    | Option | Default | Description |
+    |---|---|---|
+    | **Make this workflow transactional** | Off | When enabled, all database operations in the workflow (and any child pipelines and workflows) share a single connection per named database. At the end of the workflow, Hop issues a commit if everything succeeded or a rollback if an error occurred. This is not a two-phase commit — a failure on one database after a commit on another leaves data in an inconsistent state across databases. |
+    | **Safe mode** | Off | Passed down to child pipelines. In safe mode, Hop validates that every row passing through a pipeline has the same layout as the first row. If a mismatch is found, Hop raises an error. Useful for catching schema drift during development. |
+
+    <Warning>
+      Transactional mode does not protect you against partial commits across multiple databases. If your workflow touches more than one database, ensure you understand the rollback boundaries before enabling this option.
+    </Warning>
+
+    ### When to use the local engine
+
+    - Development and testing on your workstation
+    - Scheduled production runs managed by an external scheduler (cron, Apache Airflow) on a single server
+    - Sub-workflows called from a parent workflow that is already running locally
+  </Tab>
+
+  <Tab title="Remote workflow engine">
+    The remote workflow engine sends the workflow to a running **Hop Server** for execution. The Hop GUI or `hop-run` instance acts as a client; the server does the actual work.
+
+    ### Prerequisites
+
+    Before you can use the remote engine, you need:
+
+    1. A running [Hop Server](/running/hop-server) instance reachable over HTTP or HTTPS.
+    2. A **Hop Server metadata item** in your project that points to that server (hostname, port, username, and password).
+
+    ### Remote engine options
+
+    | Option | Description |
+    |---|---|
+    | **Hop server** | The Hop Server metadata item that identifies the remote server. |
+    | **Run Configuration** | The workflow run configuration to use *on the server*. In most cases this is a local run configuration defined on the server itself. You can chain remote configurations to forward execution to yet another server. |
+    | **Server poll delay (ms)** | Milliseconds to wait before the first status poll after submitting the workflow. Defaults to `1000` ms. |
+    | **Server poll interval (ms)** | Milliseconds between subsequent status polls. Defaults to `2000` ms. |
+    | **Export linked resources to server?** | When enabled, Hop packages the workflow together with all referenced pipelines and sub-workflows into a ZIP archive and uploads it to the server. The server runs the workflow directly from the archive without needing access to your project files. |
+    | **Named resources reference source folder** | The local folder to use as the reference root when rewriting file paths during export (for example `${PROJECT_HOME}`). |
+    | **Named resources reference target folder** | The corresponding path on the server (for example `/opt/hop/project`). Hop uses this mapping to rewrite variable-based file references so they resolve correctly on the server. |
+
+    ### Exporting linked resources
+
+    When you enable **Export linked resources to server**, Hop:
+
+    1. Collects the parent workflow and all referenced pipelines and sub-workflows.
+    2. Rewrites absolute and variable-based paths to relative paths using `${Internal.Entry.Current.Folder}`.
+    3. Repoints data-file references to variables (`DATA_PATH_1`, `DATA_PATH_2`, …) and sets those variables to their local values in the execution configuration.
+    4. Packages everything into a ZIP archive and sends it to the server.
+
+    You control how data-file paths translate to the server by specifying a **source folder** (for example `${PROJECT_HOME}`) and a **target folder** (for example `/server/data`). A CSV file originally at `${PROJECT_HOME}/files/input.csv` becomes `${DATA_PATH_1}/input.csv`, and `DATA_PATH_1` is set to `/server/data/files` on the server.
+
+    <Tip>
+      Use the linked-resource export feature when the server does not share a file system with the client. For Docker or Kubernetes deployments, mount the required data directories into the container and set the target folder accordingly.
+    </Tip>
+
+    ### When to use the remote engine
+
+    - Running workflows on a dedicated Hop Server in a cluster or cloud environment
+    - Separating the design environment (developer laptop) from the execution environment (server)
+    - Distributing workflow execution across multiple servers managed by Hop Server
+  </Tab>
+</Tabs>
+
+## How environments affect run configurations
+
+Apache Hop **environments** can inject variable values into a run configuration at execution time. When you activate an environment in Hop GUI or pass it to `hop-run` with the `--environment` flag, Hop resolves all variable references in the run configuration before starting the workflow.
+
+For example, if your remote run configuration references a Hop Server metadata item whose hostname is `${HOP_SERVER_HOST}`, you can define `HOP_SERVER_HOST` differently in each environment (development, staging, production) without changing the run configuration itself.
+
+<Note>
+  Run configurations are shared across everyone who uses the same project. Define environment-specific values in environment configuration files rather than hardcoding them in run configurations.
+</Note>
+
+## Using run configurations from workflow actions
+
+The `Workflow` and `Pipeline` actions both accept a run configuration setting. This controls how the called child workflow or pipeline executes — independently of the parent workflow's own run configuration. A common pattern is:
+
+- Parent workflow uses the **remote** engine to run on a server.
+- Child `Pipeline` actions reference a **local** run configuration defined on that same server, so the actual pipeline processing happens locally on the server.
+
+<CardGroup cols={2}>
+  <Card title="Workflows overview" icon="circle-nodes" href="/workflows/overview">
+    Learn how workflows are structured, how hops work, and how to build your first workflow.
+  </Card>
+  <Card title="Workflow actions reference" icon="list-check" href="/workflows/actions">
+    Browse all built-in workflow actions available for orchestration tasks.
+  </Card>
+  <Card title="Hop Server" icon="server" href="/running/hop-server">
+    Deploy and configure Hop Server as the target for remote workflow execution.
+  </Card>
+  <Card title="Projects and environments" icon="folder-open" href="/projects/overview">
+    Understand how environments inject variables into run configurations.
+  </Card>
+</CardGroup>

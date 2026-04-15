@@ -1,0 +1,298 @@
+---
+title: "Build and deploy a custom Apache Hop transform plugin"
+description: "Create a Hop pipeline transform with ITransform, ITransformMeta, and ITransformData — using @Transform registration and a processRow() implementation."
+---
+
+Pipeline transforms are the core processing units in Apache Hop. Each transform receives rows from upstream, processes them, and passes rows downstream. This guide walks you through the three classes every transform plugin requires, the `@Transform` annotation that registers it with the Plugin Registry, and the `processRow()` loop at the heart of every transform's execution.
+
+## The three required classes
+
+Every Hop transform plugin consists of exactly three collaborating classes:
+
+<CardGroup cols={3}>
+  <Card title="Meta class" icon="gear">
+    **`YourTransformMeta`** extends `BaseTransformMeta<YourTransform, YourTransformData>`. Stores configuration, defines output field structure, and carries the `@Transform` annotation.
+  </Card>
+  <Card title="Data class" icon="database">
+    **`YourTransformData`** extends `BaseTransformData` and implements `ITransformData`. Holds runtime state (row metadata, counters, connections) that must not be stored in the meta class.
+  </Card>
+  <Card title="Runtime class" icon="play">
+    **`YourTransform`** extends `BaseTransform<YourTransformMeta, YourTransformData>` and implements `ITransform`. Contains the `init()` and `processRow()` logic that runs during pipeline execution.
+  </Card>
+</CardGroup>
+
+<Note>
+The meta class stores **configuration** — what the user set in the dialog. The data class stores **execution state** — things computed once during `init()` and reused across every call to `processRow()`. Mixing the two is a common source of bugs in multi-copy (parallel) transform execution.
+</Note>
+
+## The `@Transform` annotation
+
+The `@Transform` annotation on your meta class is what Hop uses to discover and register your plugin. Hop scans JAR files in the `plugins/` folder for this annotation at startup.
+
+Here is the annotation from the real `RowGeneratorMeta` class in the Hop source:
+
+```java
+@Transform(
+    id = "RowGenerator",
+    image = "rowgenerator.svg",
+    name = "i18n::GenerateRows.Name",
+    description = "i18n::GenerateRows.Description",
+    categoryDescription = "i18n:org.apache.hop.pipeline.transform:BaseTransform.Category.Input",
+    keywords = "i18n::RowGeneratorMeta.keyword",
+    documentationUrl = "/pipeline/transforms/rowgenerator.html")
+public class RowGeneratorMeta extends BaseTransformMeta<RowGenerator, RowGeneratorData> {
+  // ...
+}
+```
+
+| Attribute | Description |
+|---|---|
+| `id` | Unique string identifier within the transform plugin type. Once published, never change this — it's persisted in `.hpl` pipeline files. |
+| `name` | Human-readable name shown in the pipeline canvas and transform browser. Supports `i18n::` prefix for internationalization. |
+| `description` | Short description shown in the GUI. |
+| `categoryDescription` | Groups the transform in the transform browser (e.g. `Input`, `Output`, `Transform`, `Joins`, `Scripting`). |
+| `image` | Path to an SVG icon relative to the plugin JAR. |
+| `keywords` | Comma-separated search terms to help users find the transform. |
+| `documentationUrl` | URL opened when the user clicks the **?** icon on the transform. |
+
+## Step-by-step: create a custom transform
+
+This example creates a `WordCount` transform that accepts rows with a `String` field, counts the number of words in that field, and adds a new `Long` output field with the count.
+
+<Steps>
+  <Step title="Create the Maven module">
+    Under `plugins/transforms/`, create a new Maven module. Your `pom.xml` should declare dependencies on `hop-core` and `hop-engine`:
+
+    ```xml
+    <dependency>
+      <groupId>org.apache.hop</groupId>
+      <artifactId>hop-core</artifactId>
+      <version>${hop.version}</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.hop</groupId>
+      <artifactId>hop-engine</artifactId>
+      <version>${hop.version}</version>
+      <scope>provided</scope>
+    </dependency>
+    ```
+
+    Mark these `provided` — they are already on the classpath at runtime inside the Hop installation.
+  </Step>
+
+  <Step title="Write the Meta class">
+    The meta class defines the transform's configuration schema and tells Hop what output fields the transform produces.
+
+    ```java
+    package org.apache.hop.pipeline.transforms.wordcount;
+
+    import org.apache.hop.core.annotations.Transform;
+    import org.apache.hop.core.exception.HopTransformException;
+    import org.apache.hop.core.row.IRowMeta;
+    import org.apache.hop.core.row.value.ValueMetaInteger;
+    import org.apache.hop.core.variables.IVariables;
+    import org.apache.hop.metadata.api.HopMetadataProperty;
+    import org.apache.hop.metadata.api.IHopMetadataProvider;
+    import org.apache.hop.pipeline.transform.BaseTransformMeta;
+    import org.apache.hop.pipeline.transform.TransformMeta;
+
+    @Transform(
+        id = "WordCount",
+        name = "Word Count",
+        description = "Counts the words in a string field",
+        categoryDescription = "i18n:org.apache.hop.pipeline.transform:BaseTransform.Category.Transform",
+        image = "wordcount.svg",
+        documentationUrl = "/pipeline/transforms/wordcount.html")
+    public class WordCountMeta
+        extends BaseTransformMeta<WordCount, WordCountData> {
+
+      /** The name of the input field that contains the text to count. */
+      @HopMetadataProperty(key = "input_field")
+      private String inputField;
+
+      /** The name of the new output field that will hold the word count. */
+      @HopMetadataProperty(key = "output_field")
+      private String outputField;
+
+      public WordCountMeta() {
+        outputField = "word_count";
+      }
+
+      @Override
+      public WordCountMeta clone() {
+        return (WordCountMeta) super.clone();
+      }
+
+      @Override
+      public void getFields(
+          IRowMeta inputRowMeta,
+          String origin,
+          IRowMeta[] info,
+          TransformMeta nextTransform,
+          IVariables variables,
+          IHopMetadataProvider metadataProvider) throws HopTransformException {
+
+        // Add the new output field to the row metadata
+        ValueMetaInteger countMeta = new ValueMetaInteger(outputField);
+        countMeta.setOrigin(origin);
+        inputRowMeta.addValueMeta(countMeta);
+      }
+
+      public String getInputField() { return inputField; }
+      public void setInputField(String inputField) { this.inputField = inputField; }
+      public String getOutputField() { return outputField; }
+      public void setOutputField(String outputField) { this.outputField = outputField; }
+    }
+    ```
+
+    Key points:
+    - `@HopMetadataProperty` makes fields automatically serializable to JSON and injectable via ETL Metadata Injection.
+    - `getFields()` is called by Hop to determine the row structure flowing out of this transform. Always call it with the **existing** input row metadata and append or modify fields.
+  </Step>
+
+  <Step title="Write the Data class">
+    The data class stores state computed once in `init()` and reused across every `processRow()` call.
+
+    ```java
+    package org.apache.hop.pipeline.transforms.wordcount;
+
+    import org.apache.hop.core.row.IRowMeta;
+    import org.apache.hop.pipeline.transform.BaseTransformData;
+    import org.apache.hop.pipeline.transform.ITransformData;
+
+    public class WordCountData extends BaseTransformData implements ITransformData {
+
+      /** The full row metadata for output rows (input fields + our new count field). */
+      public IRowMeta outputRowMeta;
+
+      /** Index of the input text field in the incoming row array. */
+      public int inputFieldIndex;
+
+      public WordCountData() {
+        super();
+      }
+    }
+    ```
+  </Step>
+
+  <Step title="Write the runtime class with processRow()">
+    The runtime class contains the `init()` method (called once before processing starts) and `processRow()` (called once per input row).
+
+    ```java
+    package org.apache.hop.pipeline.transforms.wordcount;
+
+    import org.apache.hop.core.exception.HopException;
+    import org.apache.hop.core.row.RowDataUtil;
+    import org.apache.hop.pipeline.Pipeline;
+    import org.apache.hop.pipeline.PipelineMeta;
+    import org.apache.hop.pipeline.transform.BaseTransform;
+    import org.apache.hop.pipeline.transform.TransformMeta;
+
+    public class WordCount extends BaseTransform<WordCountMeta, WordCountData> {
+
+      public WordCount(
+          TransformMeta transformMeta,
+          WordCountMeta meta,
+          WordCountData data,
+          int copyNr,
+          PipelineMeta pipelineMeta,
+          Pipeline pipeline) {
+        super(transformMeta, meta, data, copyNr, pipelineMeta, pipeline);
+      }
+
+      @Override
+      public boolean init() {
+        // Always call super.init() first
+        return super.init();
+      }
+
+      @Override
+      public boolean processRow() throws HopException {
+        // Get the next row; returns null when there are no more rows
+        Object[] row = getRow();
+
+        if (row == null) {
+          // No more input: signal downstream that we are done
+          setOutputDone();
+          return false;
+        }
+
+        if (first) {
+          first = false;
+
+          // Resolve the input field index once — doing it every row is wasteful
+          data.inputFieldIndex =
+              getInputRowMeta().indexOfValue(meta.getInputField());
+          if (data.inputFieldIndex < 0) {
+            throw new HopException(
+                "Input field '" + meta.getInputField() + "' not found in row");
+          }
+
+          // Build the output row metadata (input fields + our new count field)
+          data.outputRowMeta = getInputRowMeta().clone();
+          meta.getFields(data.outputRowMeta, getTransformName(), null, null, this, metadataProvider);
+        }
+
+        // Read the input string value
+        String text = getInputRowMeta().getString(row, data.inputFieldIndex);
+
+        // Count words (split on whitespace, handle null/blank)
+        long wordCount = 0L;
+        if (text != null && !text.isBlank()) {
+          wordCount = text.trim().split("\\s+").length;
+        }
+
+        // Allocate a new row array with room for the extra output field
+        Object[] outputRow = RowDataUtil.addValueData(row, data.outputRowMeta.size() - 1, wordCount);
+
+        // Send the row downstream
+        putRow(data.outputRowMeta, outputRow);
+
+        return true;
+      }
+    }
+    ```
+  </Step>
+
+  <Step title="Package and deploy">
+    Build the plugin JAR with Maven:
+
+    ```bash
+    mvn -DskipTests=true clean package
+    ```
+
+    Copy the output JAR into a subdirectory of `$HOP_HOME/plugins/transforms/`:
+
+    ```bash
+    mkdir -p $HOP_HOME/plugins/transforms/wordcount
+    cp target/hop-transform-wordcount-*.jar $HOP_HOME/plugins/transforms/wordcount/
+    ```
+
+    Restart the Hop GUI. Your transform will appear in the transform browser under the category you specified in `@Transform`.
+  </Step>
+</Steps>
+
+## The processRow() contract
+
+`processRow()` is the hot path — Hop calls it in a tight loop, once per input row. Understanding its contract prevents the most common transform bugs:
+
+| Rule | Reason |
+|---|---|
+| Call `getRow()` to receive the next row. Returns `null` when input is exhausted. | `getRow()` blocks until a row is available or all upstream transforms finish. |
+| On the **first** call (when `first == true`), resolve field indexes and build output row metadata. | Row metadata is not available before the first row arrives. |
+| Call `setOutputDone()` then `return false` when you have no more output to produce. | This signals downstream transforms to finish. Forgetting it hangs the pipeline. |
+| Use `RowDataUtil.addValueData()` to expand the row array rather than creating a new `Object[]`. | Reusing the array avoids unnecessary garbage collection pressure. |
+| Prefer `putRow(data.outputRowMeta, row)` over keeping a reference to the row after putting it. | Downstream transforms may modify the row in-place. |
+
+## Referencing the Row Generator source
+
+The `RowGenerator` transform in `plugins/transforms/rowgenerator/` is the canonical example of a source transform (no input, only output). Key patterns to study:
+
+- `RowGeneratorMeta.java` — use of `@Transform`, `@HopMetadataProperty`, and `getFields()` ([source](https://github.com/apache/hop/blob/master/plugins/transforms/rowgenerator/src/main/java/org/apache/hop/pipeline/transforms/rowgenerator/RowGeneratorMeta.java))
+- `RowGenerator.java` — `init()` building the static output row once, then `processRow()` cloning and emitting it in a loop ([source](https://github.com/apache/hop/blob/master/plugins/transforms/rowgenerator/src/main/java/org/apache/hop/pipeline/transforms/rowgenerator/RowGenerator.java))
+- `RowGeneratorData.java` — minimal data class holding the pre-built output row and counters ([source](https://github.com/apache/hop/blob/master/plugins/transforms/rowgenerator/src/main/java/org/apache/hop/pipeline/transforms/rowgenerator/RowGeneratorData.java))
+
+<Tip>
+Use `@HopMetadataProperty` on every configuration field in your meta class. This gives you JSON serialization, ETL Metadata Injection support, and GUI data binding all in one annotation — no custom XML serialization code required.
+</Tip>

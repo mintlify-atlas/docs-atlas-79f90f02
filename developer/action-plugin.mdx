@@ -1,0 +1,291 @@
+---
+title: "Build and deploy a custom Apache Hop workflow action"
+description: "Create a Hop workflow action plugin using ActionBase and IAction — with @Action annotation registration and a complete execute() method implementation."
+---
+
+Workflow actions are the steps inside an Apache Hop workflow. Unlike pipeline transforms, which are data-centric and execute row by row, actions are task-centric: they perform side effects — running a pipeline, executing a shell script, sending a file via FTP, checking whether a table exists — and return a `Result` object that controls the workflow's routing logic. This guide covers the interfaces, annotation, and execution contract you need to build your own.
+
+## How actions differ from transforms
+
+| Concern | Transform | Action |
+|---|---|---|
+| Execution unit | Called once per row, in a streaming loop | Called once per workflow step execution |
+| Primary output | Rows passed to downstream transforms | A `Result` object (success/failure, error count, files) |
+| Runtime context | Inside a running pipeline engine | Inside a running workflow engine |
+| Parallel execution | Multiple copies can run simultaneously | Runs sequentially in the workflow graph by default |
+| State class | Requires a separate `*Data` class | No separate data class needed |
+
+## Key interfaces and base class
+
+<CardGroup cols={2}>
+  <Card title="IAction" icon="code">
+    The top-level interface every action must implement. Defines `execute(Result previousResult, int nr)` and lifecycle methods.
+  </Card>
+  <Card title="ActionBase" icon="cube">
+    The abstract base class you should extend. Provides logging, variable resolution, metadata access, and default implementations of all `IAction` methods.
+  </Card>
+</CardGroup>
+
+You will almost always extend `ActionBase` and implement `IAction` rather than implementing `IAction` from scratch.
+
+## The `@Action` annotation
+
+Place `@Action` on your action class to register it with the Hop Plugin Registry. Hop scans JAR files in the `plugins/` folder for this annotation at startup.
+
+Here is the annotation from the real `ActionWriteToFile` class:
+
+```java
+@Action(
+    id = "WRITE_TO_FILE",
+    name = "i18n::ActionWriteToFile.Name",
+    description = "i18n::ActionWriteToFile.Description",
+    image = "WriteToFile.svg",
+    categoryDescription = "i18n:org.apache.hop.workflow:ActionCategory.Category.FileManagement",
+    keywords = "i18n::ActionWriteToFile.keyword",
+    documentationUrl = "/workflow/actions/writetofile.html")
+public class ActionWriteToFile extends ActionBase implements Cloneable, IAction {
+  // ...
+}
+```
+
+| Attribute | Description |
+|---|---|
+| `id` | Unique string identifier within the action plugin type. Persisted in `.hwf` workflow files — never change after publishing. |
+| `name` | Display name shown in the GUI workflow canvas and action browser. |
+| `description` | Short description shown in tooltips and the action dialog title. |
+| `categoryDescription` | Groups the action in the browser. Built-in categories include `General`, `Mail`, `FileManagement`, `FileTransfer`, `Conditions`, `Scripting`, `Utility`. |
+| `image` | Path to an SVG icon relative to the plugin JAR. |
+| `keywords` | Comma-separated search terms. |
+| `documentationUrl` | URL for the **?** help button in the action dialog. |
+
+## Step-by-step: create a custom action
+
+This example creates a `CheckUrlAction` that performs an HTTP HEAD request against a configured URL and fails the action if the response code is not in the 2xx range.
+
+<Steps>
+  <Step title="Create the Maven module">
+    Under `plugins/actions/`, create a new Maven module. Declare `hop-core` and `hop-engine` as `provided` dependencies:
+
+    ```xml
+    <dependency>
+      <groupId>org.apache.hop</groupId>
+      <artifactId>hop-core</artifactId>
+      <version>${hop.version}</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.hop</groupId>
+      <artifactId>hop-engine</artifactId>
+      <version>${hop.version}</version>
+      <scope>provided</scope>
+    </dependency>
+    ```
+  </Step>
+
+  <Step title="Write the action class">
+    The action class contains both the configuration fields (annotated with `@HopMetadataProperty`) and the `execute()` method.
+
+    ```java
+    package org.apache.hop.workflow.actions.checkurl;
+
+    import java.net.HttpURLConnection;
+    import java.net.URL;
+    import java.util.List;
+    import org.apache.hop.core.ICheckResult;
+    import org.apache.hop.core.Result;
+    import org.apache.hop.core.annotations.Action;
+    import org.apache.hop.core.variables.IVariables;
+    import org.apache.hop.metadata.api.HopMetadataProperty;
+    import org.apache.hop.metadata.api.IHopMetadataProvider;
+    import org.apache.hop.workflow.WorkflowMeta;
+    import org.apache.hop.workflow.action.ActionBase;
+    import org.apache.hop.workflow.action.IAction;
+
+    @Action(
+        id = "CHECK_URL",
+        name = "Check URL",
+        description = "Performs an HTTP HEAD request and fails if the server returns a non-2xx status",
+        image = "checkurl.svg",
+        categoryDescription = "i18n:org.apache.hop.workflow:ActionCategory.Category.Conditions",
+        documentationUrl = "/workflow/actions/checkurl.html")
+    public class ActionCheckUrl extends ActionBase implements Cloneable, IAction {
+
+      /** The URL to check. Supports Hop variables such as ${MY_URL}. */
+      @HopMetadataProperty(key = "url")
+      private String url;
+
+      /** Connection timeout in seconds. */
+      @HopMetadataProperty(key = "timeout_seconds")
+      private int timeoutSeconds;
+
+      public ActionCheckUrl(String name) {
+        super(name, "");
+        timeoutSeconds = 30;
+      }
+
+      public ActionCheckUrl() {
+        this("");
+      }
+
+      @Override
+      public Object clone() {
+        return (ActionCheckUrl) super.clone();
+      }
+
+      /**
+       * The main execution method called by the workflow engine.
+       *
+       * @param previousResult the result from the previous action in the workflow
+       * @param nr             the action copy number (usually 0)
+       * @return the result of this action execution
+       */
+      @Override
+      public Result execute(Result previousResult, int nr) {
+        Result result = previousResult;
+        result.setResult(false);   // Assume failure until proven otherwise
+        result.setNrErrors(1);
+
+        // Resolve variables embedded in the URL value
+        String resolvedUrl = resolve(url);
+
+        if (resolvedUrl == null || resolvedUrl.isBlank()) {
+          logError("No URL configured for action '" + getName() + "'");
+          return result;
+        }
+
+        try {
+          logBasic("Checking URL: " + resolvedUrl);
+
+          HttpURLConnection connection =
+              (HttpURLConnection) new URL(resolvedUrl).openConnection();
+          connection.setRequestMethod("HEAD");
+          connection.setConnectTimeout(timeoutSeconds * 1000);
+          connection.setReadTimeout(timeoutSeconds * 1000);
+
+          int responseCode = connection.getResponseCode();
+          logBasic("Response code: " + responseCode);
+
+          if (responseCode >= 200 && responseCode < 300) {
+            result.setResult(true);
+            result.setNrErrors(0);
+          } else {
+            logError("URL check failed with HTTP " + responseCode + ": " + resolvedUrl);
+          }
+
+        } catch (Exception e) {
+          logError("Error checking URL '" + resolvedUrl + "': " + e.getMessage(), e);
+        }
+
+        return result;
+      }
+
+      @Override
+      public boolean isEvaluation() {
+        // Return true: this action can influence workflow routing via success/failure hops
+        return true;
+      }
+
+      @Override
+      public void check(
+          List<ICheckResult> remarks,
+          WorkflowMeta workflowMeta,
+          IVariables variables,
+          IHopMetadataProvider metadataProvider) {
+        // Add validation warnings/errors to 'remarks' if configuration is incomplete
+      }
+
+      // Getters and setters
+      public String getUrl() { return url; }
+      public void setUrl(String url) { this.url = url; }
+      public int getTimeoutSeconds() { return timeoutSeconds; }
+      public void setTimeoutSeconds(int timeoutSeconds) { this.timeoutSeconds = timeoutSeconds; }
+    }
+    ```
+  </Step>
+
+  <Step title="Package and deploy">
+    Build the JAR and copy it to the `plugins/actions/` folder in your Hop installation:
+
+    ```bash
+    mvn -DskipTests=true clean package
+    mkdir -p $HOP_HOME/plugins/actions/checkurl
+    cp target/hop-action-checkurl-*.jar $HOP_HOME/plugins/actions/checkurl/
+    ```
+
+    Restart the Hop GUI. Your action will appear in the action browser under the **Conditions** category.
+  </Step>
+</Steps>
+
+## The execute() contract
+
+The `execute(Result previousResult, int nr)` method is the heart of every action. Understand these rules before writing your implementation:
+
+<AccordionGroup>
+  <Accordion title="Always start from previousResult">
+    The `Result` object passed in carries the accumulated state from earlier in the workflow (number of files processed, rows written, errors from the previous action). Modify this object and return it rather than creating a new one.
+
+    ```java
+    Result result = previousResult;
+    result.setResult(false); // start pessimistic
+    result.setNrErrors(1);
+    // ... do work ...
+    result.setResult(true);
+    result.setNrErrors(0);
+    return result;
+    ```
+  </Accordion>
+  <Accordion title="Use resolve() for variable substitution">
+    Any string field that a user might parameterize with `${VARIABLE_NAME}` must be resolved before use:
+
+    ```java
+    String resolvedPath = resolve(meta.getFilePath());
+    ```
+
+    `resolve()` is inherited from `ActionBase`, which itself extends `BaseHopObject`. It reads the current variable space.
+  </Accordion>
+  <Accordion title="Use the logging methods inherited from ActionBase">
+    Never use `System.out`. Use the structured logging methods:
+
+    ```java
+    logBasic("Normal progress message");
+    logDetailed("Verbose detail useful for debugging");
+    logDebug("Internal state for developer debugging");
+    logError("Something went wrong: " + e.getMessage());
+    ```
+
+    These route to Hop's centralized `HopLogStore`, making output visible in the Hop GUI log viewer and capturable by monitoring tools.
+  </Accordion>
+  <Accordion title="Override isEvaluation() for conditional routing">
+    Return `true` from `isEvaluation()` if your action's success or failure should influence workflow routing. This enables the GUI to draw **success** and **failure** hops from your action node. Return `false` for unconditional actions that always continue on the same path.
+  </Accordion>
+  <Accordion title="Implement check() for design-time validation">
+    The `check()` method is called when the user runs **Verify workflow** from the GUI. Add `ICheckResult` entries to the `remarks` list for missing required fields, invalid configuration, or warnings.
+
+    ```java
+    @Override
+    public void check(List<ICheckResult> remarks, WorkflowMeta workflowMeta,
+        IVariables variables, IHopMetadataProvider metadataProvider) {
+      if (url == null || url.isBlank()) {
+        remarks.add(new CheckResult(ICheckResult.TYPE_RESULT_ERROR,
+            "URL is required", null));
+      }
+    }
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Real action examples in the source
+
+Study these built-in actions to understand common patterns:
+
+| Action | Location | What it demonstrates |
+|---|---|---|
+| `ActionWriteToFile` | `plugins/actions/writetofile/` | File creation with VFS, `createParentFolder`, resource dependency tracking |
+| `ActionWriteToLog` | `plugins/actions/writetolog/` | Log-level selection with `storeWithCode`, structured logging patterns |
+| `ActionShell` | `plugins/actions/shell/` | External process execution, OS-level integration |
+| `ActionPipeline` | `plugins/actions/pipeline/` | Running a nested pipeline from within a workflow action |
+| `ActionSql` | `plugins/actions/sql/` | Database connectivity using `DatabaseMeta` metadata references |
+
+<Warning>
+Do not store mutable state as instance variables on your action class. The same action instance may be reused across multiple workflow executions in the same JVM. Use local variables inside `execute()` for anything that must be fresh per-run.
+</Warning>

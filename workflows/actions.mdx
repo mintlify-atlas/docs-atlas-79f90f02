@@ -1,0 +1,200 @@
+---
+title: "Apache Hop workflow actions: categorized reference"
+description: "Reference for all Apache Hop workflow actions: pipeline execution, sub-workflows, scripting, file management, database operations, and network utilities."
+---
+
+Actions are the individual steps that make up a workflow. Unlike pipeline transforms, actions do not receive or pass data rows. Instead, each action performs a discrete task — executing a pipeline, running a SQL script, retrieving a remote file — and finishes by returning a success or failure exit code. That exit code determines which hop is followed next in the workflow.
+
+## How actions work
+
+Every action has:
+
+- A **name** that must be unique within the workflow
+- A **configuration dialog** opened by double-clicking the action on the canvas
+- An **exit code** (true/false) returned on completion, used to route success, failure, or unconditional hops
+- Optional **custom logging** settings to override the workflow-level log configuration for that action
+
+<Info>
+  Actions can be placed multiple times on the canvas, but each placement refers to the same underlying action instance. Renaming one renames all occurrences.
+</Info>
+
+## Action categories
+
+<AccordionGroup>
+
+  <Accordion title="General">
+    Core actions that control workflow flow and execution.
+
+    | Action | Description |
+    |---|---|
+    | **Start** | Mandatory entry point for every workflow. Each workflow must have exactly one Start action. Supports optional scheduled repeat (fixed interval or cron-style), though a dedicated scheduler such as Apache Airflow is recommended for production scheduling. |
+    | **Success** | Visual endpoint indicating a successful workflow path. Not mandatory; used as a recognizable terminal node in the main success stream. |
+    | **Abort workflow** | Immediately terminates the running workflow and marks it as failed. Accepts an optional message written to the log. Use this to explicitly fail fast on unrecoverable conditions. |
+    | **Pipeline** | Executes a previously-defined pipeline from within the workflow. This is the primary bridge between orchestration logic and data processing. Supports per-execution log files, parameter passing, and looping over result rows. |
+    | **Workflow** | Executes a previously-defined workflow as a child (sub-workflow). Enables functional decomposition — break large workflows into smaller, reusable units. Supports parameter passing and looping over result rows. |
+    | **Write to Log** | Writes a custom string to the Hop logging system at a configurable log level. Useful for printing variable values or checkpoint messages during execution. |
+
+    <Tip>
+      Use the `Pipeline` action for all data processing. The `Workflow` action is for coordination — grouping related sequences of actions into callable sub-workflows.
+    </Tip>
+  </Accordion>
+
+  <Accordion title="Scripting">
+    Actions that run custom code or external scripts.
+
+    | Action | Description |
+    |---|---|
+    | **Shell** | Executes a shell script or any external executable on the host running the workflow. Platform-agnostic: accepts batch files on Windows and shell scripts on Linux/macOS. Can embed the script directly in the action dialog instead of referencing a file. The exit code is supplied by the operating system. |
+    | **JavaScript** | Evaluates a JavaScript expression and returns a boolean result. The result controls which hop is followed next. Exposes workflow variables, result row counts, error counts, and the previous result object. Use for conditional branching based on variable values or pipeline output statistics. |
+    | **Repeat** | Repeatedly executes a pipeline or workflow until a stop condition is met. The stop condition is either a named variable being set (optionally to a specific value) or an **End Repeat** action firing inside the repeated file. Supports configurable delays between iterations and optional per-iteration logging. |
+    | **End Repeat** | Placed inside a workflow that is being called by a `Repeat` action. When reached, it signals the parent `Repeat` action to stop looping. |
+
+    **JavaScript built-in variables**
+
+    The following variables are automatically available inside a JavaScript action:
+
+    | Variable | Type | Description |
+    |---|---|---|
+    | `errors` | long | Number of errors from the previous action |
+    | `lines_input` | long | Rows read from database or file |
+    | `lines_output` | long | Rows written to database or file |
+    | `lines_updated` | long | Rows updated in a database |
+    | `exit_status` | int | Exit code of a previous Shell action |
+    | `is_windows` | boolean | True when running on Windows |
+    | `parent_workflow` | object | The parent workflow; use `getVariable()` and `setVariable()` |
+    | `previous_result` | object | Full result of the previous action |
+
+  </Accordion>
+
+  <Accordion title="File management">
+    Actions for copying, moving, deleting, and archiving files and folders.
+
+    | Action | Description |
+    |---|---|
+    | **Copy Files** | Copies one or more files or folders between source and destination locations. Supports wildcards, sub-folder recursion, overwrite control, and optionally adds copied files to the result file list. |
+    | **Move Files** | Moves files from a source location to a destination. Supports wildcards and sub-folder recursion. |
+    | **Delete File** | Deletes a single file. |
+    | **Delete Files** | Deletes multiple files matching a wildcard pattern. |
+    | **Delete Folders** | Deletes one or more directories, optionally including all contents. |
+    | **Create File** | Creates a new empty file at the specified path. |
+    | **Create Folder** | Creates a directory at the specified path, including any missing parent directories. |
+    | **Zip File** | Compresses files into a ZIP archive. |
+    | **Unzip** | Extracts a ZIP archive to a target directory. |
+    | **PGP Encrypt Files** | Encrypts files using PGP public-key encryption. |
+    | **PGP Decrypt Files** | Decrypts PGP-encrypted files. |
+    | **DOS to Unix** | Converts line endings in text files from Windows (CRLF) to Unix (LF). |
+    | **Add Result Filenames** | Adds file paths to the workflow's internal result-files list so they can be consumed by downstream actions such as `Mail`. |
+    | **Delete Result Filenames** | Removes entries from the workflow's result-files list. |
+    | **Copy/Move Result Filenames** | Copies or moves the files currently in the result-files list to a new location. |
+
+    <Note>
+      Several actions — including `Copy Files` and `Delete Files` — support a **wildcard** field that accepts Java-style regular expressions (for example `.*\.csv$` to match all CSV files).
+    </Note>
+  </Accordion>
+
+  <Accordion title="Conditions and checks">
+    Actions that check state and return a success or failure exit code without modifying data.
+
+    | Action | Description |
+    |---|---|
+    | **File Exists** | Returns success if the specified file exists. |
+    | **Files Exist** | Returns success if all specified files exist. |
+    | **Folder Is Empty** | Returns success if the specified folder contains no files. |
+    | **Check File Locked** | Returns success if the specified file is currently locked (open by another process). |
+    | **File Compare** | Compares two files byte-by-byte and returns success if they are identical. |
+    | **Compare Folders** | Compares the contents of two folders. |
+    | **Evaluate Files Metrics** | Evaluates file metrics (count, total size, smallest size, largest size) against a configurable success condition. |
+    | **Wait For File** | Blocks until a file appears at the specified path, checking at a configurable interval. |
+    | **Web Service Available** | Returns success if the specified HTTP URL responds within a timeout. |
+    | **Ping** | Pings a host and returns success if it responds. |
+    | **Telnet** | Opens a Telnet connection to a host and port and returns success if the connection succeeds. |
+  </Accordion>
+
+  <Accordion title="Database operations">
+    Actions for interacting with relational databases.
+
+    | Action | Description |
+    |---|---|
+    | **SQL** | Executes one or more SQL statements against a configured database connection. Statements are separated by semicolons. Supports reading statements from a file, variable substitution, and single-statement mode (no semicolon splitting). Common uses: truncate tables, drop indexes, refresh materialized views, disable constraints. |
+    | **Truncate Tables** | Truncates one or more tables in a single action without writing individual SQL. Can retrieve the table list dynamically from a previous action's result rows. |
+    | **Evaluate rows numbers in a table** | Counts rows in a table (or using custom SQL) and evaluates the count against a success condition (`equal to`, `greater than`, `less than`, etc.). Routes the workflow based on the result. |
+    | **Columns Exist** | Checks whether specified columns exist in a given table. Returns success if all listed columns are present. |
+    | **Table Exists** | Returns success if the specified table exists in the database. |
+    | **Check DB Connections** | Verifies connectivity to one or more database connections. Returns success only if all listed connections can be opened. |
+    | **Wait for SQL** | Executes a SQL query at a configurable interval and blocks until the query returns a non-zero row count. |
+    | **MS SQL Server Bulk Load** | Bulk-loads data into a Microsoft SQL Server table using `BULK INSERT`. |
+    | **MySQL Bulk File** | Exports data from MySQL to a file using `SELECT ... INTO OUTFILE`. |
+    | **MySQL Bulk Load** | Bulk-loads data into a MySQL table using `LOAD DATA INFILE`. |
+    | **Snowflake Warehouse Manager** | Starts, stops, or resizes a Snowflake virtual warehouse. |
+
+    <Warning>
+      The `SQL` action commits its statements unless you enable the **Make this workflow transactional** option in the local run configuration. Enable transactional mode if you need rollback on failure.
+    </Warning>
+  </Accordion>
+
+  <Accordion title="Network and file transfer">
+    Actions for retrieving and sending files over network protocols.
+
+    | Action | Description |
+    |---|---|
+    | **Get a file with FTP** | Downloads one or more files from an FTP server. Supports passive and active mode, binary transfer, wildcard file selection, and optional post-transfer removal or move on the server. |
+    | **FTP Put** | Uploads files to an FTP server. |
+    | **FTP Delete** | Deletes files from an FTP server. |
+    | **SFTP** | Downloads files from an SFTP server (SSH File Transfer Protocol). |
+    | **SFTP Put** | Uploads files to an SFTP server. |
+    | **HTTP** | Retrieves a file from a URL via HTTP/HTTPS. Supports authentication, proxy settings, and optional file upload. Can iterate over result rows to issue one request per row. |
+    | **Get POP** | Retrieves email messages from a POP3 or IMAP mail server. |
+    | **SNMP Trap** | Sends an SNMP trap notification to a configured host. |
+    | **Send Nagios Passive Check** | Sends a passive check result to a Nagios monitoring host. |
+    | **AS/400 Command** | Executes a CL command on an IBM AS/400 (iSeries) system. |
+  </Accordion>
+
+  <Accordion title="Notifications">
+    Actions for alerting and messaging.
+
+    | Action | Description |
+    |---|---|
+    | **Mail** | Sends a text or HTML email via SMTP. Supports CC/BCC, file attachments (individual files or a ZIP archive from the result-files list), authentication, SSL/TLS, and XOAUTH2. Can reference a **Mail Server Connection** metadata item instead of inline server settings. Commonly used to announce successful load completion or alert on failure. |
+    | **Mail Validator** | Validates an email address format and optionally verifies the mail server MX record. |
+  </Accordion>
+
+  <Accordion title="Variables">
+    Actions for setting and managing workflow variables.
+
+    | Action | Description |
+    |---|---|
+    | **Set variables** | Sets one or more named variables to specified values at a configurable scope. Scopes: JVM-wide, current workflow, parent workflow, or root workflow. Can load variable definitions from a `.properties` file. Supports variable substitution in both name and value fields. |
+    | **Simple Evaluation** | Evaluates a simple field-value condition (field equals, contains, starts with, etc.) and returns success or failure. An alternative to the JavaScript action for straightforward string checks. |
+  </Accordion>
+
+  <Accordion title="XML and data validation">
+    Actions for validating structured data files.
+
+    | Action | Description |
+    |---|---|
+    | **XML Well-Formed** | Checks whether a file contains well-formed XML. |
+    | **XSD Validator** | Validates an XML file against an XSD schema. |
+    | **DTD Validator** | Validates an XML file against a DTD. |
+    | **XSLT** | Applies an XSLT transformation to an XML file and writes the result to an output file. |
+  </Accordion>
+
+  <Accordion title="Neo4j">
+    Actions for working with Neo4j graph databases.
+
+    | Action | Description |
+    |---|---|
+    | **Neo4j Check Connections** | Verifies connectivity to one or more Neo4j connections. |
+    | **Neo4j Cypher Script** | Executes a Cypher script against a Neo4j database. |
+    | **Neo4j Index** | Creates or drops an index in a Neo4j database. |
+    | **Neo4j Constraint** | Creates or drops a constraint in a Neo4j database. |
+  </Accordion>
+
+</AccordionGroup>
+
+## Finding actions in the editor
+
+In the Hop GUI workflow editor, all available actions are listed in the **Design** panel on the left side of the canvas. You can search by name using the search box at the top of the panel. Drag an action from the panel onto the canvas, or double-click it to add it at the default position.
+
+<Tip>
+  Press **Space** with nothing selected on the canvas to open a floating action search dialog. Type a few characters to filter the list, then press **Enter** to add the matching action.
+</Tip>

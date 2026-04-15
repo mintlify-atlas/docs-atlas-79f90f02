@@ -1,0 +1,157 @@
+---
+title: "Hop GUI: Apache Hop's visual pipeline and workflow editor"
+description: "Explore Hop GUI's canvas, perspectives, and keyboard shortcuts for designing, running, and debugging pipelines and workflows visually."
+---
+
+Hop GUI is Apache Hop's primary visual development environment. You'll use it to design and run pipelines and workflows, configure metadata like database connections and run configurations, browse and version-control project files, and search across every artifact in your project — all from a single desktop application. A browser-based edition called **Hop Web** delivers the identical interface over HTTP, making Hop GUI accessible without a local installation.
+
+## UI areas
+
+The Hop GUI window is divided into three main regions:
+
+- **Left-hand perspective toolbar** — a vertical strip of icons that switches between perspectives. Click an icon or press its keyboard shortcut to activate that perspective.
+- **Canvas / editor area** — the main working surface. When a pipeline or workflow is open it shows the graph of transforms or actions connected by hops. The canvas supports zoom (scroll-wheel or pinch), pan (middle-mouse drag), and a minimap in the bottom-right corner for quick navigation of large graphs.
+- **Top toolbar** — context-sensitive buttons for the active file (run, stop, preview, find, zoom controls) plus global actions such as opening a project or saving a file.
+
+## Perspectives
+
+Hop GUI organises its functionality into distinct **perspectives**. Switch between them with the icons on the left toolbar, or cycle upward/downward through all perspectives with `Ctrl+Shift+↑` / `Ctrl+Shift+↓`.
+
+<CardGroup cols={2}>
+  <Card title="Data Orchestration" icon="diagram-project">
+    The default perspective where pipelines and workflows are built, previewed, and executed. Each open file appears in its own tab. Shortcut: `Ctrl+Shift+D`
+  </Card>
+  <Card title="Execution Information" icon="chart-bar">
+    Browse the history of previous pipeline and workflow executions. Drill down into child executions, inspect transform metrics, view captured row data, and read execution logs. Shortcut: `Ctrl+Shift+I`
+  </Card>
+  <Card title="Metadata" icon="gear">
+    Manage all metadata types — database connections, run configurations, execution information locations, and more — in a tree-structured editor. Shortcut: `Ctrl+Shift+M`
+  </Card>
+  <Card title="File Explorer" icon="folder">
+    Navigate, create, rename, and delete project files. Supports Git operations (add, commit, revert, push, pull) with color-coded status indicators and a visual diff view. Shortcut: `Ctrl+Shift+E`
+  </Card>
+  <Card title="Search" icon="magnifying-glass">
+    Full-text search across all metadata in the active project — pipelines, workflows, transforms, actions, and any other registered metadata type. Supports regex and case-sensitive modes.
+  </Card>
+  <Card title="Configuration" icon="sliders">
+    Server-level and plugin-level settings, including keyboard shortcut reference, file explorer display options, and Hop GUI appearance preferences.
+  </Card>
+</CardGroup>
+
+### Data Orchestration perspective in detail
+
+The Data Orchestration perspective is the canvas where pipelines and workflows live. When you open or create a file it appears as a new tab. You can have multiple pipelines and workflows open simultaneously and switch between them freely.
+
+Key canvas interactions:
+
+| Gesture | Effect |
+|---------|--------|
+| Scroll wheel | Zoom in / out |
+| Middle-mouse drag | Pan the canvas |
+| `Ctrl+A` | Select all transforms / actions |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
+| Right-click on canvas | Open the popup dialog to add transforms or actions |
+| Right-click on a transform | Open the transform context menu (configure, preview, delete…) |
+
+### Execution Information perspective in detail
+
+Execution history is only collected when you configure an **Execution Information Location** in the pipeline or workflow run configuration. Once configured, every run is indexed and browseable from this perspective.
+
+The left panel lists all registered locations and the most recent 100 root-level executions beneath each one. Double-click an entry to open it in a tab on the right. Each tab has four sub-tabs:
+
+- **Info** — start/end times, status, error count
+- **Metrics** — per-transform row counts, timing, and error rates (pipelines only)
+- **Log** — full execution log text, loaded lazily
+- **Data** — captured row samples and data-profiling results
+
+Use the toolbar arrow icons to drill down into child executions or navigate up to a parent workflow.
+
+## Keyboard shortcuts
+
+Shortcuts are documented live inside Hop GUI itself. Open the **Configuration** perspective and select the **Keyboard Shortcuts** tab for the full, up-to-date list. The most commonly used shortcuts are listed below.
+
+<AccordionGroup>
+  <Accordion title="Global shortcuts">
+    | Shortcut | Action |
+    |----------|--------|
+    | `Ctrl+N` | New pipeline or workflow |
+    | `Ctrl+O` | Open file |
+    | `Ctrl+S` | Save current file |
+    | `Ctrl+Shift+S` | Save all open files |
+    | `Ctrl+W` | Close current tab |
+    | `Ctrl+Z` | Undo |
+    | `Ctrl+Y` | Redo |
+    | `Ctrl+F` | Find / search |
+    | `Ctrl+Shift+↑` | Switch to previous perspective |
+    | `Ctrl+Shift+↓` | Switch to next perspective |
+  </Accordion>
+  <Accordion title="Perspective shortcuts">
+    | Shortcut | Perspective |
+    |----------|-------------|
+    | `Ctrl+Shift+D` | Data Orchestration |
+    | `Ctrl+Shift+I` | Execution Information |
+    | `Ctrl+Shift+M` | Metadata |
+    | `Ctrl+Shift+E` | File Explorer |
+  </Accordion>
+  <Accordion title="Canvas shortcuts (Data Orchestration)">
+    | Shortcut | Action |
+    |----------|--------|
+    | `F5` | Run pipeline or workflow |
+    | `F6` | Preview pipeline |
+    | `F9` | Debug pipeline |
+    | `Ctrl+A` | Select all |
+    | `Delete` | Delete selected transforms / hops |
+    | `Ctrl+drag` | Duplicate selected transforms |
+    | `Ctrl++` / `Ctrl+-` | Zoom in / out |
+    | `Ctrl+Shift+H` | Hide / show hops |
+  </Accordion>
+</AccordionGroup>
+
+<Tip>
+The full keyboard shortcut reference is always accessible inside Hop GUI without leaving the application. Go to **Configuration perspective → Keyboard Shortcuts tab** for a searchable, context-grouped list.
+</Tip>
+
+## Hop Web
+
+Hop Web is a browser-based edition of Hop GUI that offers the same functionality as the desktop client — same perspectives, same canvas, same keyboard shortcuts — running inside a standard web browser. It is built on the Eclipse RAP (Remote Application Platform) framework, which translates the SWT desktop UI into a web application served by Apache Tomcat.
+
+Hop Web is distributed as a separate Docker image (`apache/hop-web`) and is the easiest way to provide a shared Hop GUI to a team without requiring a local Java installation on each developer's machine.
+
+```bash
+# Pull the latest Hop Web image
+docker pull apache/hop-web
+
+# Start Hop Web — available at http://localhost:8080/ui
+docker run -p 8080:8080 apache/hop-web:latest
+```
+
+To open Hop Web with a pre-configured project and environment, pass the project variables as environment variables:
+
+```bash
+docker run -it --rm \
+  --env HOP_PROJECT_FOLDER=/project \
+  --env HOP_PROJECT_NAME=my-project \
+  --env HOP_ENVIRONMENT_NAME=my-project-dev \
+  --env HOP_ENVIRONMENT_CONFIG_FILE_NAME_PATHS=/config/dev.json \
+  -p 8080:8080 \
+  -v /path/to/your/project:/project \
+  -v /path/to/your/env:/config \
+  apache/hop-web:latest
+```
+
+<Note>
+Hop Web includes the full suite of CLI tools (`hop-run`, `hop-conf`, etc.) inside the container. They are located at `/usr/local/tomcat/webapps/ROOT/` within a running container.
+</Note>
+
+### Hop Web authentication
+
+Hop Web runs on Tomcat and can be secured with HTTP Basic authentication by mounting a custom `tomcat-users.xml` and `web.xml` into a `/config` directory inside the container:
+
+```bash
+docker run -it --rm \
+  -p 8080:8080 \
+  -v /path/to/your/config:/config \
+  apache/hop-web:latest
+```
+
+The image automatically copies `tomcat-users.xml` to `conf/` and `web.xml` to `webapps/ROOT/WEB-INF/` before Tomcat starts. See the [Apache Tomcat Realm documentation](https://tomcat.apache.org/tomcat-9.0-doc/realm-howto.html) for advanced configurations such as LDAP or database-backed authentication.

@@ -1,0 +1,215 @@
+---
+title: "hop-run: CLI tool for executing pipelines and workflows"
+description: "Use hop-run to execute Apache Hop pipelines and workflows non-interactively, with full control over run configurations, parameters, and log levels."
+---
+
+`hop-run` is Apache Hop's command-line execution tool. It runs a single pipeline or workflow to completion without starting Hop GUI, making it ideal for scheduled jobs, CI/CD pipelines, container workloads, and any scenario where a headless execution is required. The tool is identical across operating systems — only the launcher script differs (`hop-run.sh` on Linux/macOS, `hop-run.bat` on Windows).
+
+## Syntax
+
+```
+hop-run -f <file> -r <runconfig> [options]
+```
+
+Running the script without arguments prints the full usage summary.
+
+## Options reference
+
+| Short | Long | Description |
+|-------|------|-------------|
+| `-f` | `--file` | Path to the pipeline (`.hpl`) or workflow (`.hwf`) file to run. |
+| `-r` | `--runconfig` | Name of the run configuration to use (e.g. `local`, `spark`, `remote-server`). |
+| `-j` | `--project` | Name of the Hop project to activate before execution. |
+| `-e` | `--environment` | Name of the lifecycle environment to activate before execution. |
+| `-p` | `--parameters` | Comma-separated list of `PARAMETER=VALUE` pairs passed to the pipeline or workflow. |
+| `-ps` | `--parameters-separator` | Override the separator character for `--parameters` (default: `,`). |
+| `-l` | `--level` | Logging level: `NOTHING`, `ERROR`, `MINIMAL`, `BASIC`, `DETAILED`, `DEBUG`, `ROWLEVEL`. |
+| `-lf` | `--logfile` | Write the console log to this file path instead of (or in addition to) stdout. |
+| `-s` | `--system-properties` | Comma-separated list of JVM system property `KEY=VALUE` pairs. |
+| `-m` | `--metadata-export` | Path to a JSON metadata export file produced by `hop-conf`. |
+| `-a` | `--startaction` | Name of the workflow action to start from (workflows only). |
+| `-o` | `--printoptions` | Print the resolved options before execution. |
+| `-h` | `--help` | Print usage and exit. |
+| `-v` | `--version` | Print version and exit. |
+
+<Note>
+The `-j` / `--project` and `-e` / `--environment` flags are provided by the Projects plugin. They activate the corresponding project and environment so that project-relative paths and environment variables are resolved correctly.
+</Note>
+
+## Exit codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | Successful execution — no errors. |
+| `1` | Execution error — the pipeline or workflow reported an error. Check the logs for details. |
+| `2` | General failure — hop-run encountered an unexpected internal error. |
+| `9` | Parameter parsing error — hop-run printed the usage summary and exited. |
+
+## Running a pipeline
+
+The example below runs the `switch-case-basic.hpl` pipeline from the built-in `samples` project using the `local` run configuration.
+
+<Tabs>
+  <Tab title="Linux / macOS">
+    ```bash
+    ./hop-run.sh \
+      -j samples \
+      -r local \
+      -f ${PROJECT_HOME}/transforms/switch-case-basic.hpl
+    ```
+
+    Expected output:
+
+    ```
+    2022/12/12 14:06:39 - HopRun - Enabling project 'samples'
+    2022/12/12 14:06:39 - HopRun - Starting pipeline: config/projects/samples//transforms/switch-case-basic.hpl
+    2022/12/12 14:06:39 - switch-case-basic - Executing this pipeline using the Local Pipeline Engine with run configuration 'local'
+    2022/12/12 14:06:39 - switch-case-basic - Execution started for pipeline [switch-case-basic]
+    2022/12/12 14:06:39 - Test Data.0 - Finished processing (I=0, O=0, R=0, W=5, U=0, E=0)
+    2022/12/12 14:06:39 - Switch id.0 - Finished processing (I=0, O=0, R=5, W=5, U=0, E=0)
+    2022/12/12 14:06:39 - Output 1.0 - Finished processing (I=0, O=0, R=1, W=1, U=0, E=0)
+    2022/12/12 14:06:39 - switch-case-basic - Pipeline duration : 0.499 seconds [  0.499" ]
+    ```
+  </Tab>
+  <Tab title="Windows">
+    ```bat
+    hop-run.bat -j samples -r local -f %PROJECT_HOME%\transforms\switch-case-basic.hpl
+    ```
+
+    Expected output:
+
+    ```
+    ===[Starting HopRun]=========================================================
+    2022/12/12 14:09:58 - HopRun - Enabling project 'samples'
+    2022/12/12 14:09:58 - HopRun - Starting pipeline: config/projects/samples/transforms/switch-case-basic.hpl
+    2022/12/12 14:09:58 - switch-case-basic - Executing this pipeline using the Local Pipeline Engine with run configuration 'local'
+    2022/12/12 14:09:58 - switch-case-basic - Execution started for pipeline [switch-case-basic]
+    2022/12/12 14:09:58 - Test Data.0 - Finished processing (I=0, O=0, R=0, W=5, U=0, E=0)
+    2022/12/12 14:09:58 - Switch id.0 - Finished processing (I=0, O=0, R=5, W=5, U=0, E=0)
+    2022/12/12 14:09:58 - switch-case-basic - Pipeline duration : 0.542 seconds [  0.542" ]
+    ```
+  </Tab>
+</Tabs>
+
+## Running a workflow
+
+Workflows are run the same way — just point `-f` at a `.hwf` file:
+
+<Tabs>
+  <Tab title="Linux / macOS">
+    ```bash
+    ./hop-run.sh \
+      -j samples \
+      -r local \
+      -f ${PROJECT_HOME}/workflows/main.hwf
+    ```
+  </Tab>
+  <Tab title="Windows">
+    ```bat
+    hop-run.bat -j samples -r local -f %PROJECT_HOME%\workflows\main.hwf
+    ```
+  </Tab>
+</Tabs>
+
+To start execution from a specific action rather than the `Start` action, add `--startaction`:
+
+<Tabs>
+  <Tab title="Linux / macOS">
+    ```bash
+    ./hop-run.sh \
+      -j my-project \
+      -r local \
+      -f ${PROJECT_HOME}/workflows/etl-orchestrator.hwf \
+      --startaction load-stage
+    ```
+  </Tab>
+  <Tab title="Windows">
+    ```bat
+    hop-run.bat -j my-project -r local ^
+      -f %PROJECT_HOME%\workflows\etl-orchestrator.hwf ^
+      --startaction load-stage
+    ```
+  </Tab>
+</Tabs>
+
+## Passing parameters
+
+Parameters are passed as a comma-separated list of `KEY=VALUE` pairs using the `-p` flag.
+
+### Basic parameters
+
+```bash
+./hop-run.sh -j my-project -r local \
+  -f ${PROJECT_HOME}/pipelines/load.hpl \
+  --parameters=LOAD_DATE=2024-01-15,BATCH_SIZE=1000
+```
+
+### Values that contain spaces
+
+Wrap the value in double quotes:
+
+```bash
+--parameters=DESCRIPTION="This value contains spaces",ENV=production
+```
+
+### Values that contain commas
+
+Escape the comma with a backslash, or choose a different separator:
+
+```bash
+# Escaped comma
+--parameters=CSV_LIST=\"value1,value2\"
+
+# Custom separator (pipe character)
+--parameters-separator="|" --parameters="KEY1=value1|KEY2=value,with,commas"
+```
+
+### Preserving literal quotes in a value
+
+```bash
+--parameters=LABEL="\"\"String with quotes\"\""
+# Resolves to: LABEL = "String with quotes"
+```
+
+## Advanced usage examples
+
+### Debug logging to a file
+
+```bash
+./hop-run.sh \
+  -j my-project \
+  -r local \
+  -f ${PROJECT_HOME}/pipelines/complex-etl.hpl \
+  --level=DEBUG \
+  --logfile=/var/log/hop/complex-etl.log
+```
+
+### Running with a metadata export
+
+When executing outside a full Hop installation you can bundle metadata into a JSON export file (produced by `hop-conf --export-metadata`):
+
+```bash
+./hop-run.sh \
+  -r local \
+  -f /opt/pipelines/my-pipeline.hpl \
+  --metadata-export=/opt/metadata/export.json
+```
+
+### Activating a project environment
+
+```bash
+./hop-run.sh \
+  -j data-platform \
+  -e production \
+  -r spark-cluster \
+  -f ${PROJECT_HOME}/pipelines/daily-load.hpl \
+  --parameters=RUN_DATE=2024-01-15
+```
+
+<Tip>
+Use `--printoptions` (`-o`) to verify which options hop-run resolved before execution. This is helpful when debugging environment variable expansion or parameter parsing.
+</Tip>
+
+<Warning>
+The `ROWLEVEL` log level generates one log line per data row and will produce extremely large log files on any non-trivial dataset. Use it only for pinpointing data-level issues on small test runs.
+</Warning>

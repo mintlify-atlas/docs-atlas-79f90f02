@@ -1,0 +1,108 @@
+{
+  "projectType": "data-platform",
+  "projectName": "Apache Hop",
+  "projectDescription": "Apache Hop is a visual data orchestration and ETL platform that lets data professionals design, run, and manage pipelines and workflows across multiple execution engines including native, Apache Spark, Apache Flink, and Google Dataflow.",
+  "theme": "maple",
+  "primaryColor": "#20465f",
+  "lightColor": "#96acb4",
+  "darkColor": "#ecf2f3",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "concepts",
+              "installation"
+            ]
+          },
+          {
+            "group": "Pipelines",
+            "pages": [
+              "pipelines/overview",
+              "pipelines/transforms",
+              "pipelines/run-configurations",
+              "pipelines/beam"
+            ]
+          },
+          {
+            "group": "Workflows",
+            "pages": [
+              "workflows/overview",
+              "workflows/actions",
+              "workflows/run-configurations"
+            ]
+          },
+          {
+            "group": "Projects & Environments",
+            "pages": [
+              "projects/overview",
+              "projects/environments",
+              "projects/metadata"
+            ]
+          },
+          {
+            "group": "Running Hop",
+            "pages": [
+              "running/hop-gui",
+              "running/hop-run",
+              "running/hop-server",
+              "running/docker"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Developer Guide",
+        "groups": [
+          {
+            "group": "Plugin Development",
+            "pages": [
+              "developer/plugin-development",
+              "developer/transform-plugin",
+              "developer/action-plugin",
+              "developer/metadata-plugin"
+            ]
+          },
+          {
+            "group": "APIs & Integration",
+            "pages": [
+              "developer/rest-api",
+              "developer/sdk",
+              "developer/contributing"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Visual pipeline and workflow designer (Hop GUI)",
+    "400+ built-in transforms and actions via plugin architecture",
+    "Multi-engine execution: native, Apache Beam (Spark, Flink, Dataflow)",
+    "Metadata-driven architecture for all configuration",
+    "Projects and Environments for lifecycle management (dev/uat/prd)",
+    "Hop Server with REST API for remote execution and monitoring",
+    "Docker and Kubernetes support",
+    "Streaming and batch/streaming hybrid processing",
+    "Hundreds of database and connector integrations",
+    "Web-based Hop GUI (Hop Web)"
+  ],
+  "publicApiSurface": [
+    "GET /hop/status — server status",
+    "GET /hop/executePipeline — execute a pipeline",
+    "GET /hop/executeWorkflow — execute a workflow",
+    "GET /hop/getPipelineStatus — get pipeline execution status",
+    "GET /hop/getWorkflowStatus — get workflow execution status",
+    "GET /hop/registerPackage — register a zipped pipeline/workflow package",
+    "GET /hop/stopPipeline — stop a running pipeline",
+    "GET /hop/stopWorkflow — stop a running workflow",
+    "PluginRegistry.getInstance() — access the central plugin registry",
+    "ITransform — interface for custom transform plugins",
+    "IAction — interface for custom workflow action plugins",
+    "IMetadataSerializer — interface for custom metadata types"
+  ]
+}

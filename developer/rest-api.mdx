@@ -1,0 +1,637 @@
+---
+title: "Apache Hop Server REST API: all endpoints reference"
+description: "Complete reference for Hop Server's web services — query server status, register and execute pipelines and workflows, retrieve logs, and more."
+---
+
+Hop Server exposes a set of HTTP web services that allow external systems to query server status, manage pipeline and workflow execution, and retrieve execution results. All endpoints accept query-string parameters and return XML, JSON, or HTML depending on the endpoint and the format flags you supply.
+
+<Info>
+  The `id` parameter in pipeline and workflow endpoints represents a single execution instance on the server — not the pipeline or workflow definition itself. A given pipeline registered multiple times will have a distinct `id` for each registration.
+</Info>
+
+## Authentication and base URL
+
+Hop Server uses HTTP Basic Authentication. Include credentials in every request.
+
+```
+http://<host>:<port>/hop/<endpoint>?<params>
+```
+
+The default port is `8081`. All examples on this page use `http://localhost:8081`.
+
+<Tabs>
+  <Tab title="curl">
+    ```bash
+    curl -u admin:admin "http://localhost:8081/hop/status/"
+    ```
+  </Tab>
+  <Tab title="HTTPie">
+    ```bash
+    http -a admin:admin GET "http://localhost:8081/hop/status/"
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Server status
+
+<AccordionGroup>
+  <Accordion title="GET /hop/status — Get server status">
+    Returns an HTML overview of all pipelines and workflows registered on the server, their execution details, and the server's configuration.
+
+    **Parameters**
+
+    None.
+
+    **Example request**
+
+    ```
+    GET http://localhost:8081/hop/status/
+    ```
+
+    **Response**
+
+    An HTML page listing all running, stopped, and finished pipelines and workflows together with server configuration details.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Pipeline management
+
+<AccordionGroup>
+  <Accordion title="GET /hop/pipelineStatus — Get pipeline status">
+    Returns the status, transform-level details, and a canvas preview for a specific pipeline execution.
+
+    **Parameters**
+
+    | Name | Required | Description |
+    |------|----------|-------------|
+    | `name` | Yes | Name of the pipeline |
+    | `id` | Yes | Execution ID of the pipeline |
+    | `xml` | No | Return XML instead of HTML — append `&xml=Y` |
+    | `json` | No | Return JSON instead of HTML — append `&json=Y` |
+
+    **Example request**
+
+    ```
+    GET http://localhost:8081/hop/pipelineStatus/?name=my-pipeline&id=c1451bfb-b867-4c76-b123-c29d2b05da17
+    ```
+
+    **Response**
+
+    An HTML (default), XML, or JSON document with the execution status and per-transform row counts and timing.
+  </Accordion>
+
+  <Accordion title="GET /hop/pipelineImage — Generate pipeline SVG">
+    Generates an SVG image of the pipeline's canvas graph.
+
+    **Parameters**
+
+    | Name | Required | Description |
+    |------|----------|-------------|
+    | `name` | Yes | Name of the pipeline |
+    | `id` | Yes | Execution ID of the pipeline |
+
+    **Example request**
+
+    ```
+    GET http://localhost:8081/hop/pipelineImage/?name=remote-pipeline&id=c1451bfb-b867-4c76-b123-c29d2b05da17
+    ```
+
+    **Response**
+
+    An SVG image of the pipeline graph.
+  </Accordion>
+
+  <Accordion title="GET /hop/execPipeline — Execute pipeline from file">
+    Loads a pipeline from a file path on the server's file system, executes it synchronously, and returns the result immediately. Supports variable resolution in the file path (for example `${PROJECT_HOME}`) and accepts arbitrary pipeline parameters as additional query-string parameters.
+
+    **Parameters**
+
+    | Name | Required | Description |
+    |------|----------|-------------|
+    | `pipeline` | Yes | File path to the `.hpl` file. Supports server-side variable resolution. |
+    | `level` | No | Logging level: `Debug`, `Basic`, `Detailed`, `Error`, `Minimal`, `Nothing`, or `RowLevel`. Defaults to the server's configured log level. |
+    | `runConfig` | No | Run configuration name defined in metadata. Defaults to the project default, or `local` if none is found. |
+    | *any name* | No | Any other parameter is passed to the pipeline as a pipeline parameter (if the name matches a declared parameter) or as a variable. |
+
+    **Example requests**
+
+    ```
+    GET http://localhost:8081/hop/execPipeline?pipeline=/opt/hop/config/projects/samples/pipelines/pipeline-with-parameter.hpl&PRM_EXAMPLE=test_value&level=Basic
+    ```
+
+    ```
+    GET http://localhost:8081/hop/execPipeline?pipeline=${PROJECT_HOME}/pipelines/my-pipeline.hpl&runConfig=local&level=Detailed
+    ```
+
+    **Success response (HTTP 200)**
+
+    ```xml
+    <?xml version="1.0" encoding="UTF-8"?>
+    <webresult>
+        <result>OK</result>
+        <message>Pipeline executed successfully</message>
+        <id/>
+    </webresult>
+    ```
+
+    **Error — missing parameter (HTTP 400)**
+
+    ```xml
+    <?xml version="1.0" encoding="UTF-8"?>
+    <webresult>
+        <result>ERROR</result>
+        <message>Missing mandatory parameter: pipeline</message>
+        <id/>
+    </webresult>
+    ```
+
+    **Error — file not found (HTTP 404)**
+
+    ```xml
+    <?xml version="1.0" encoding="UTF-8"?>
+    <webresult>
+        <result>ERROR</result>
+        <message>Unable to find pipeline: /path/to/nonexistent.hpl (resolved: /path/to/nonexistent.hpl)</message>
+        <id/>
+    </webresult>
+    ```
+
+    **Error — execution failure (HTTP 500)**
+
+    ```xml
+    <?xml version="1.0" encoding="UTF-8"?>
+    <webresult>
+        <result>ERROR</result>
+        <message>Error executing pipeline: [log output]</message>
+        <id/>
+    </webresult>
+    ```
+
+    <Note>
+      Execution is synchronous. The server waits for the pipeline to finish before returning. The pipeline is also registered in the server's pipeline map and can be queried with `getPipelineStatus` after it completes.
+    </Note>
+  </Accordion>
+
+  <Accordion title="GET /hop/registerPipeline — Register a pipeline">
+    Registers a pipeline for execution by submitting its full XML definition. Use this before calling `prepareExec` and `startExec`.
+
+    **Parameters**
+
+    | Name | Required | Description |
+    |------|----------|-------------|
+    | `xml` | Yes | Set to `Y` in the query string. The XML pipeline configuration must be in the request body. |
+
+    **Content-Type**: `text/xml;charset=UTF-8`
+
+    **Request body**
+
+    The body must contain a `<pipeline_configuration>` element wrapping both a `<pipeline>` definition and a `<pipeline_execution_configuration>` element.
+
+    ```
+    POST http://localhost:8081/hop/registerPipeline?xml=Y
+    Content-Type: text/xml;charset=UTF-8
+
+    <pipeline_configuration>
+      <pipeline>...</pipeline>
+      <pipeline_execution_configuration>...</pipeline_execution_configuration>
+    </pipeline_configuration>
+    ```
+
+    The `metastore_json` field in the payload is base64-encoded GZip content.
+
+    **Response**
+
+    The server returns an execution `id` that can be used with subsequent status and control endpoints.
+  </Accordion>
+
+  <Accordion title="GET /hop/prepareExec — Prepare pipeline execution">
+    Prepares a registered pipeline for execution. Call this after `registerPipeline` and before `startExec`.
+
+    **Parameters**
+
+    | Name | Required | Description |
+    |------|----------|-------------|
+    | `xml` | No | Use XML output (default `Y`) |
+    | `name` | Yes | Name of the pipeline |
+    | `id` | Yes | Execution ID of the pipeline |
+
+    **Example request**
+
+    ```
+    GET http://localhost:8081/hop/prepareExec/?xml=Y&name=my-pipeline&id=c1451bfb-b867-4c76-b123-c29d2b05da17
+    ```
+
+    **Response**
+
+    ```xml
+    <?xml version="1.0" encoding="UTF-8"?>
+    <webresult>
+        <result>OK</result>
+        <message/>
+        <id/>
+    </webresult>
+    ```
+  </Accordion>
+
+  <Accordion title="GET /hop/startExec — Start pipeline execution">
+    Starts the execution of a previously prepared pipeline.
+
+    **Parameters**
+
+    | Name | Required | Description |
+    |------|----------|-------------|
+    | `name` | Yes | Name of the pipeline to start |
+
+    **Example request**
+
+    ```
+    GET http://localhost:8081/hop/startExec?name=my-pipeline
+    ```
+
+    **Response**
+
+    ```html
+    <HTML>
+    <HEAD>
+      <TITLE>Start of pipeline</TITLE>
+      <META http-equiv="Refresh" content="2;url=/hop/pipelineStatus?name=my-pipeline">
+    </HEAD>
+    <BODY>
+      <H1>Pipeline [my-pipeline] was started.</H1>
+    </BODY>
+    </HTML>
+    ```
+  </Accordion>
+
+  <Accordion title="GET /hop/startPipeline — Prepare and start a pipeline">
+    Combines pipeline preparation and execution start into a single call.
+
+    **Parameters**
+
+    | Name | Required | Description |
+    |------|----------|-------------|
+    | `name` | Yes | Name of the pipeline to start |
+
+    **Example request**
+
+    ```
+    GET http://localhost:8081/hop/startPipeline?name=my-pipeline
+    ```
+
+    **Response**
+
+    An HTML page confirming the pipeline was started, with a redirect to the pipeline status page.
+  </Accordion>
+
+  <Accordion title="GET /hop/pausePipeline — Pause or resume a pipeline">
+    Pauses a running pipeline or resumes a paused one.
+
+    **Parameters**
+
+    | Name | Required | Description |
+    |------|----------|-------------|
+    | `name` | Yes | Name of the pipeline |
+    | `id` | Yes | Execution ID of the pipeline |
+
+    **Example request**
+
+    ```
+    GET http://localhost:8081/hop/pausePipeline/?name=my-pipeline&id=c1451bfb-b867-4c76-b123-c29d2b05da17
+    ```
+
+    **Response**
+
+    An HTML page confirming the pause request with a redirect to the pipeline status page.
+  </Accordion>
+
+  <Accordion title="GET /hop/stopPipeline — Stop a pipeline">
+    Requests that a running pipeline stop.
+
+    **Parameters**
+
+    | Name | Required | Description |
+    |------|----------|-------------|
+    | `name` | Yes | Name of the pipeline to stop |
+    | `id` | Yes | Execution ID of the pipeline to stop |
+
+    **Example request**
+
+    ```
+    GET http://localhost:8081/hop/stopPipeline?name=my-pipeline&id=c1451bfb-b867-4c76-b123-c29d2b05da17
+    ```
+
+    **Response**
+
+    An HTML page confirming the stop request with a redirect to the pipeline status page.
+  </Accordion>
+
+  <Accordion title="GET /hop/removePipeline — Remove a pipeline">
+    Removes a pipeline execution record from the server.
+
+    **Parameters**
+
+    | Name | Required | Description |
+    |------|----------|-------------|
+    | `name` | Yes | Name of the pipeline to remove |
+    | `id` | Yes | Execution ID of the pipeline to remove |
+
+    **Example request**
+
+    ```
+    GET http://localhost:8081/hop/removePipeline/?name=my-pipeline&id=c1451bfb-b867-4c76-b123-c29d2b05da17
+    ```
+
+    **Response**
+
+    ```html
+    <HTML>
+    <BODY>
+      <H3>The pipeline with name [my-pipeline] and hopServer object id c1451bfb... was removed from Hop Server.</H3>
+    </BODY>
+    </HTML>
+    ```
+  </Accordion>
+
+  <Accordion title="GET /hop/sniffTransform — Sniff a pipeline transform">
+    Captures and returns sample rows flowing through a specific transform in a running pipeline. Useful for debugging data mid-pipeline.
+
+    **Parameters**
+
+    | Name | Required | Description |
+    |------|----------|-------------|
+    | `xml` | Yes | Use XML output — set to `Y` |
+    | `pipeline` | Yes* | Name of the pipeline (*required if `id` not provided) |
+    | `id` | Yes* | Execution ID of the pipeline (*required if `pipeline` not provided) |
+    | `transform` | Yes | Name of the transform to sniff |
+    | `type` | No | `input` or `output` (default: `output`) |
+    | `lines` | No | Number of rows to wait for |
+    | `copynr` | No | Copy number when using multiple transform copies |
+
+    **Example request**
+
+    ```
+    GET http://localhost:8081/hop/sniffTransform/?xml=Y&pipeline=my-pipeline&id=c1451bfb-b867-4c76-b123-c29d2b05da17&transform=My Transform&type=output&lines=100
+    ```
+
+    **Response (empty buffer)**
+
+    ```xml
+    <row-buffer>
+      <row-meta/>
+    </row-buffer>
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Workflow management
+
+<AccordionGroup>
+  <Accordion title="GET /hop/workflowStatus — Get workflow status">
+    Returns the status, action-level details, and a canvas preview for a specific workflow execution.
+
+    **Parameters**
+
+    | Name | Required | Description |
+    |------|----------|-------------|
+    | `name` | Yes | Name of the workflow |
+    | `id` | Yes | Execution ID of the workflow |
+    | `xml` | No | Return XML instead of HTML — append `&xml=Y` |
+    | `json` | No | Return JSON instead of HTML — append `&json=Y` |
+
+    **Example request**
+
+    ```
+    GET http://localhost:8081/hop/workflowStatus/?name=my-workflow&id=abc12345-0000-0000-0000-000000000000
+    ```
+
+    **Response**
+
+    An HTML (default), XML, or JSON document with the execution status and per-action results.
+  </Accordion>
+
+  <Accordion title="GET /hop/workflowImage — Generate workflow SVG">
+    Generates an SVG image of the workflow's canvas graph.
+
+    **Parameters**
+
+    | Name | Required | Description |
+    |------|----------|-------------|
+    | `name` | Yes | Name of the workflow |
+    | `id` | Yes | Execution ID of the workflow |
+
+    **Example request**
+
+    ```
+    GET http://localhost:8081/hop/workflowImage/?name=my-workflow&id=abc12345-0000-0000-0000-000000000000
+    ```
+
+    **Response**
+
+    An SVG image of the workflow graph.
+  </Accordion>
+
+  <Accordion title="GET /hop/execWorkflow — Execute workflow from file">
+    Loads a workflow from a file path on the server's file system, executes it synchronously, and returns the result immediately. Supports variable resolution and accepts arbitrary workflow parameters as query-string parameters.
+
+    **Parameters**
+
+    | Name | Required | Description |
+    |------|----------|-------------|
+    | `workflow` | Yes | File path to the `.hwf` file. Supports server-side variable resolution. |
+    | `level` | No | Logging level: `Debug`, `Basic`, `Detailed`, `Error`, `Minimal`, `Nothing`, or `RowLevel`. |
+    | `runConfig` | No | Run configuration name. Defaults to the project default or `local`. |
+    | *any name* | No | Passed as a workflow parameter or variable. |
+
+    **Example requests**
+
+    ```
+    GET http://localhost:8081/hop/execWorkflow?workflow=/opt/hop/config/projects/samples/workflows/parallel/parallel-workflow.hwf&level=Basic
+    ```
+
+    ```
+    GET http://localhost:8081/hop/execWorkflow?workflow=${PROJECT_HOME}/workflows/my-workflow.hwf&runConfig=local&level=Detailed
+    ```
+
+    **Success response (HTTP 200)**
+
+    ```xml
+    <?xml version="1.0" encoding="UTF-8"?>
+    <webresult>
+        <result>OK</result>
+        <message>Workflow executed successfully</message>
+        <id/>
+    </webresult>
+    ```
+
+    **Error — missing parameter (HTTP 400)**
+
+    ```xml
+    <?xml version="1.0" encoding="UTF-8"?>
+    <webresult>
+        <result>ERROR</result>
+        <message>Missing mandatory parameter: workflow</message>
+        <id/>
+    </webresult>
+    ```
+
+    **Error — file not found (HTTP 404)**
+
+    ```xml
+    <?xml version="1.0" encoding="UTF-8"?>
+    <webresult>
+        <result>ERROR</result>
+        <message>Unable to find workflow: /path/to/nonexistent.hwf (resolved: /path/to/nonexistent.hwf)</message>
+        <id/>
+    </webresult>
+    ```
+
+    <Note>
+      Execution is synchronous. The server registers the workflow in its map so you can query status with `getWorkflowStatus` after it completes.
+    </Note>
+  </Accordion>
+
+  <Accordion title="GET /hop/registerWorkflow — Register a workflow">
+    Registers a workflow for execution by submitting its full XML definition.
+
+    **Parameters**
+
+    | Name | Required | Description |
+    |------|----------|-------------|
+    | `xml` | Yes | Set to `Y`. The XML workflow configuration must be in the request body. |
+
+    **Content-Type**: `text/xml;charset=UTF-8`
+
+    **Example request**
+
+    ```
+    POST http://localhost:8081/hop/registerWorkflow?xml=Y
+    Content-Type: text/xml;charset=UTF-8
+
+    <workflow_configuration>...</workflow_configuration>
+    ```
+  </Accordion>
+
+  <Accordion title="GET /hop/startWorkflow — Prepare and start a workflow">
+    Prepares and starts the execution of a workflow in a single call.
+
+    **Parameters**
+
+    | Name | Required | Description |
+    |------|----------|-------------|
+    | `name` | Yes | Name of the workflow to start |
+
+    **Example request**
+
+    ```
+    GET http://localhost:8081/hop/startWorkflow?name=my-workflow
+    ```
+
+    **Response**
+
+    An HTML page confirming the workflow was started, with a redirect to the workflow status page.
+  </Accordion>
+
+  <Accordion title="GET /hop/stopWorkflow — Stop a workflow">
+    Requests that a running workflow stop.
+
+    **Parameters**
+
+    | Name | Required | Description |
+    |------|----------|-------------|
+    | `name` | Yes | Name of the workflow to stop |
+    | `id` | Yes | Execution ID of the workflow to stop |
+
+    **Example request**
+
+    ```
+    GET http://localhost:8081/hop/stopWorkflow?name=my-workflow&id=abc12345-0000-0000-0000-000000000000
+    ```
+
+    **Response**
+
+    An HTML page confirming the stop request.
+  </Accordion>
+
+  <Accordion title="GET /hop/removeWorkflow — Remove a workflow">
+    Removes a workflow execution record from the server.
+
+    **Parameters**
+
+    | Name | Required | Description |
+    |------|----------|-------------|
+    | `name` | Yes | Name of the workflow to remove |
+    | `id` | Yes | Execution ID of the workflow to remove |
+
+    **Example request**
+
+    ```
+    GET http://localhost:8081/hop/removeWorkflow/?name=my-workflow&id=abc12345-0000-0000-0000-000000000000
+    ```
+
+    **Response**
+
+    ```html
+    <HTML>
+    <BODY>
+      <H3>The workflow with name [my-workflow] and hopServer object id abc12345... was removed from Hop Server.</H3>
+    </BODY>
+    </HTML>
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Package registration
+
+<AccordionGroup>
+  <Accordion title="GET /hop/registerPackage — Upload a resources export">
+    Uploads a zipped export file (pipeline or workflow with all its dependencies) to the server. This is the current replacement for the deprecated `addExport` endpoint. The remote pipeline and workflow engines use this endpoint for all export operations.
+
+    **Parameters**
+
+    | Name | Required | Description |
+    |------|----------|-------------|
+    | `type` | Yes | `pipeline` or `workflow` |
+    | `load` | No | — |
+
+    **Example request**
+
+    ```
+    GET http://localhost:8081/hop/registerPackage/?type=workflow
+    ```
+
+    Submit the zipped workflow or pipeline as a binary file in the request body.
+
+    **Response**
+
+    ```xml
+    <?xml version="1.0" encoding="UTF-8"?>
+    <webresult>
+        <result>OK</result>
+        <message>file:///tmp/export_70eb8ef1-9721-4cf5-afa3-940cd0f771d9.zip</message>
+        <id/>
+    </webresult>
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Deprecated endpoints
+
+<Warning>
+  The following endpoints are deprecated since Hop 2.18.0 and will be removed in a future release. Migrate to their replacements.
+</Warning>
+
+| Deprecated endpoint | Replacement |
+|---------------------|-------------|
+| `GET /hop/addExport` | `GET /hop/registerPackage` |
+| `GET /hop/addPipeline` | `GET /hop/registerPipeline` |
+| `GET /hop/addWorkflow` | `GET /hop/registerWorkflow` |

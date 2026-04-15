@@ -1,0 +1,138 @@
+---
+title: "Apache Hop workflows: orchestration with sequential actions"
+description: "Learn how Apache Hop workflows orchestrate multi-step processes using sequential actions, success/failure hops, and sub-workflow composition."
+---
+
+Workflows are one of the two core building blocks in Apache Hop. Where pipelines do the heavy data lifting — reading, transforming, and writing records in parallel — workflows take care of orchestration: preparing environments, fetching remote files, running pipelines in sequence, handling errors, and coordinating sub-workflows.
+
+## How workflows differ from pipelines
+
+Both workflows and pipelines are visual programs built on the Hop canvas, but they operate very differently under the hood.
+
+| | Workflows | Pipelines |
+|---|---|---|
+| **Execution model** | Sequential by default | Parallel by default |
+| **Data passing** | No data passed between actions | Row streams pass between transforms |
+| **Routing** | Based on success/failure exit codes | Based on data conditions |
+| **Entry point** | One mandatory `Start` action | One or more data sources |
+| **Typical use** | Orchestration, scheduling, error handling | Data transformation and movement |
+
+<Note>
+  An action in a workflow does not receive or pass rows. Each action finishes and returns either a success or failure exit code. That exit code determines which hop is followed next.
+</Note>
+
+## Actions and hops
+
+A workflow consists of **actions** connected by **hops**. Actions are the individual steps — executing a pipeline, running a SQL statement, sending an email, checking that a file exists. Hops are the directed connections between actions that define execution order.
+
+### Hop types
+
+Every hop in a workflow carries one of three semantics:
+
+| Hop type | Visual indicator | Behavior |
+|---|---|---|
+| **Success** | Green, check icon | Followed when the previous action returned success |
+| **Failure** | Red, error icon | Followed when the previous action returned failure |
+| **Unconditional** | Black, lock icon | Followed regardless of the previous action's exit code |
+
+You can change a hop's type by clicking its icon on the canvas. The `Start` action always uses an unconditional hop because it cannot fail.
+
+<Tip>
+  Right-clicking a hop lets you disable it without deleting it. A disabled hop is ignored during execution, which is useful for testing alternative paths.
+</Tip>
+
+## The workflow canvas
+
+The workflow editor shares the same canvas paradigm as the pipeline editor. The toolbar gives you access to run, stop, and debug controls. The **Design** panel on the left lists all available actions grouped by category.
+
+Single-clicking an action on the canvas opens a context menu with the following options:
+
+| Option | Description |
+|---|---|
+| Edit the action | Open the action's configuration dialog |
+| Create hop | Start drawing a hop from this action |
+| Detach action | Remove the action from all connected hops |
+| Edit action description | Add a free-text description |
+| Delete this action | Remove the action from the workflow |
+| Edit Custom Logging | Override the log level for this specific action |
+| Parallel execution | Execute the next actions in parallel |
+
+Double-clicking an action opens its configuration dialog directly.
+
+## Workflow properties
+
+Double-clicking the canvas background (not an action) opens the **Workflow Properties** dialog. It has three tabs:
+
+- **Workflow** — name, description, extended description, status (draft/production), version, and audit timestamps
+- **Parameters** — declare named parameters with default values; parameters can be overridden at runtime from the run dialog or from a parent workflow
+- **Settings** — pass a batch ID from a parent execution context
+
+## Creating a workflow
+
+<Steps>
+  <Step title="Open the new file dialog">
+    Press **Ctrl+N** (or **Cmd+N** on macOS) or click the new-file icon in the toolbar. Select **New workflow** from the dialog.
+  </Step>
+  <Step title="Add a Start action">
+    Every workflow requires exactly one `Start` action. Drag it from the **General** category in the Design panel, or double-click the canvas and type "start" in the search box.
+  </Step>
+  <Step title="Add and connect actions">
+    Drag additional actions onto the canvas. To create a hop, click an action and choose **Create hop**, then click the target action. Alternatively, hold the mouse over an action until the hop cursor appears and drag to the next action.
+  </Step>
+  <Step title="Configure each action">
+    Double-click each action to open its dialog. Provide the required settings — for example, select the pipeline file in a `Pipeline` action, or enter credentials in an `FTP` action.
+  </Step>
+  <Step title="Save the workflow">
+    Press **Ctrl+S** to save. For new workflows, a file browser opens so you can choose the save location within your project. Workflow files use the `.hwf` extension.
+  </Step>
+</Steps>
+
+## Running a workflow
+
+<Steps>
+  <Step title="Click the Run button">
+    Click the green **Run** button in the workflow toolbar, or press **F9**.
+  </Step>
+  <Step title="Select or create a run configuration">
+    In the run dialog, choose an existing workflow run configuration from the list, or click **New** to create one. You must select either the **Local workflow engine** or the **Remote workflow engine**.
+  </Step>
+  <Step title="Set parameters and logging level">
+    Override any parameter values for this execution. Choose a logging level — **Basic** is the default; use **Detailed** or **Debug** when troubleshooting.
+  </Step>
+  <Step title="Launch">
+    Click **Launch**. The execution results pane opens at the bottom of the screen and shows per-action status, log output, and timing information.
+  </Step>
+</Steps>
+
+Logging levels available at run time:
+
+| Level | Output |
+|---|---|
+| Nothing | No log output recorded |
+| Error | Errors only |
+| Minimal | Minimal output |
+| Basic | Default level |
+| Detailed | Verbose output per action |
+| Debug | Very detailed output for troubleshooting |
+| Row Level | Row-by-row trace for child pipelines |
+
+## Parallel execution
+
+By default, actions in a workflow run sequentially. To execute several independent actions at the same time, right-click an action and enable **Parallel execution**. All actions reachable via unconditional hops from that point will start simultaneously. Parallel branches rejoin at a downstream action that has multiple incoming hops.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Workflow actions reference" icon="list-check" href="/workflows/actions">
+    Browse all built-in actions organized by category — pipeline execution, scripting, file management, database operations, and more.
+  </Card>
+  <Card title="Workflow run configurations" icon="gears" href="/workflows/run-configurations">
+    Configure where and how your workflows execute, from local runs to remote Hop Server deployments.
+  </Card>
+  <Card title="Pipelines overview" icon="diagram-project" href="/pipelines/overview">
+    Learn how pipelines complement workflows for high-throughput parallel data processing.
+  </Card>
+  <Card title="Projects and environments" icon="folder-open" href="/projects/overview">
+    Understand how projects and environments affect run configuration and variable resolution.
+  </Card>
+</CardGroup>

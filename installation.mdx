@@ -1,0 +1,232 @@
+---
+title: "Install Apache Hop: system requirements and first steps"
+description: "System requirements, download instructions, and step-by-step setup for running Hop GUI on Windows, macOS, and Linux — including Docker as an alternative."
+---
+
+Apache Hop is intentionally simple to install: download an archive, unzip it, and run a startup script. There is no installer wizard, no system-level package to register, and no database to configure before first use. This page covers everything from system requirements through first launch and optional advanced configuration.
+
+## System requirements
+
+Hop's footprint is small enough to run on any modern physical or virtual machine.
+
+**Minimum recommended hardware:**
+- 1 CPU core
+- 4 GB RAM
+
+<Note>
+  Hop can be tuned to run on machines with less than 4 GB of RAM by adjusting the JVM heap size. See [JVM memory settings](#jvm-memory-settings) below.
+</Note>
+
+**Supported operating systems:**
+
+| Platform | Notes |
+|---|---|
+| Windows 7 or higher | 64-bit; `hop-gui.bat` startup script |
+| Linux (x86\_64, ARM) | `hop-gui.sh` startup script |
+| macOS | `hop-gui.sh` startup script |
+| Any modern browser | Hop Web — browser-based GUI, no local install required |
+
+## Java runtime requirement
+
+The only external dependency Hop has is a **64-bit Java 21 runtime**. Hop works well with the following distributions:
+
+- [Oracle Java Runtime](https://www.java.com/)
+- [OpenJDK](https://openjdk.java.net/install/)
+- [Microsoft OpenJDK](https://www.microsoft.com/openjdk) (Windows, macOS, Linux builds)
+
+<Warning>
+  [Adoptium](https://adoptium.net/) has been confirmed to have issues with Apache Hop and is not supported. Other JVM distributions may work but have not been tested extensively.
+</Warning>
+
+Verify your installed Java version before downloading Hop:
+
+```shell
+java -version
+```
+
+The output should resemble:
+
+```
+openjdk version "21.0.10" 2026-01-20
+OpenJDK Runtime Environment Homebrew (build 21.0.10)
+OpenJDK 64-Bit Server VM Homebrew (build 21.0.10, mixed mode, sharing)
+```
+
+<Tip>
+  Set the `HOP_JAVA_HOME` environment variable to point Hop at a specific Java installation without changing your system-wide `JAVA_HOME`. This lets Hop use Java 21 even if another application on the same machine requires a different version.
+</Tip>
+
+## Installation
+
+<Steps>
+  <Step title="Download Hop">
+    Go to the [Apache Hop downloads page](https://hop.apache.org/download/) and download the latest release archive (`.zip` for Windows, `.tar.gz` for Linux and macOS).
+  </Step>
+
+  <Step title="Unzip the archive">
+    Extract the archive to a directory of your choice. The extracted folder is named `hop` and contains everything Hop needs to run — no further installation steps are required.
+
+    <Tabs>
+      <Tab title="Windows">
+        Right-click the `.zip` file and select **Extract All**, or use your preferred archive tool. Move the extracted `hop` folder to a permanent location such as `C:\hop`.
+      </Tab>
+      <Tab title="macOS">
+        ```bash
+        tar -xf apache-hop-*.tar.gz
+        ```
+        Move the `hop` directory to a convenient location, for example `~/Applications/hop`.
+      </Tab>
+      <Tab title="Linux">
+        ```bash
+        tar -xf apache-hop-*.tar.gz
+        ```
+        Move the `hop` directory to your preferred location, for example `/opt/hop`.
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Launch Hop GUI">
+    Open a terminal (or Command Prompt on Windows), change into the `hop` directory, and run the appropriate startup script:
+
+    <Tabs>
+      <Tab title="Windows">
+        ```bat
+        hop-gui.bat
+        ```
+        Double-click `hop-gui.bat` in File Explorer, or run it from a Command Prompt.
+      </Tab>
+      <Tab title="macOS">
+        ```bash
+        ./hop-gui.sh
+        ```
+        If macOS blocks execution because the file is from an unidentified developer, right-click the script and choose **Open**, or run:
+        ```bash
+        chmod +x hop-gui.sh && ./hop-gui.sh
+        ```
+      </Tab>
+      <Tab title="Linux">
+        ```bash
+        chmod +x hop-gui.sh && ./hop-gui.sh
+        ```
+      </Tab>
+    </Tabs>
+
+    Hop GUI opens. On first launch you will be prompted to create your first project.
+  </Step>
+</Steps>
+
+## Other tools in the Hop directory
+
+The `hop` folder contains startup scripts for all Hop tools, not just the GUI:
+
+| Script (Linux/macOS) | Script (Windows) | Purpose |
+|---|---|---|
+| `hop-gui.sh` | `hop-gui.bat` | Launch the visual Hop GUI |
+| `hop-run.sh` | `hop-run.bat` | Run pipelines and workflows from the command line |
+| `hop-server.sh` | `hop-server.bat` | Start a Hop Server instance for remote execution |
+| `hop-conf.sh` | `hop-conf.bat` | Manage projects, environments, and system variables |
+
+## Optional: run Hop in Docker
+
+If you prefer containers or want to run Hop on Kubernetes, a Docker image is available. See the [Docker guide](/running/docker) for pull instructions, environment variable reference, and Kubernetes deployment examples.
+
+## Environment variables for portable configuration
+
+By default, Hop stores its configuration inside the `hop/config/` directory. This means upgrading Hop requires migrating that folder. Setting the variables below separates your configuration from the Hop installation, so you can upgrade by simply unzipping a new version alongside the old one.
+
+<Tabs>
+  <Tab title="Windows">
+    Search for **environment variable** in the Start menu and open **Edit the system environment variables**. In the dialog, click **Environment Variables** and add new user variables for any of the entries in the table below.
+
+    Restart Hop GUI after saving the variables.
+  </Tab>
+  <Tab title="macOS / Linux">
+    Add the variables to your shell profile (`~/.bashrc`, `~/.zshrc`, or equivalent):
+
+    ```bash
+    export HOP_CONFIG_FOLDER=/path/to/your/hop-config
+    export HOP_AUDIT_FOLDER=/path/to/your/hop-audit
+    ```
+
+    Then reload the profile:
+
+    ```bash
+    source ~/.bashrc   # or source ~/.zshrc
+    ```
+  </Tab>
+</Tabs>
+
+| Variable | Description |
+|---|---|
+| `HOP_CONFIG_FOLDER` | Directory for Hop configuration, project and environment lists, and recent file history. Move `hop/config/` here to preserve settings across upgrades. |
+| `HOP_AUDIT_FOLDER` | Directory for Hop audit logs. Separate from `HOP_CONFIG_FOLDER` so logs do not clutter your config directory. |
+| `HOP_JAVA_HOME` | Path to a specific Java JRE/JDK for Hop to use, independent of the system `JAVA_HOME`. |
+| `HOP_OPTIONS` | JVM options passed to the Hop process (e.g., `-Xmx4g`). |
+| `HOP_PLUGIN_BASE_FOLDERS` | Comma-separated list of additional folders to scan for plugins. |
+| `HOP_SHARED_JDBC_FOLDER` | Shared directory for JDBC drivers available across all plugins. |
+
+## JVM memory settings
+
+Hop sets a default maximum JVM heap size at startup. If you process large datasets or run many concurrent pipelines, you may need to increase it.
+
+Open `hop-gui.sh` (or `hop-gui.bat`) in a text editor and locate:
+
+```bash
+HOP_OPTIONS="-Xmx2048m"
+```
+
+Adjust the value to match your available memory:
+
+```bash
+HOP_OPTIONS="-Xmx2048m"   # 2 GB (default)
+HOP_OPTIONS="-Xmx4g"      # 4 GB
+HOP_OPTIONS="-Xmx512m"    # 512 MB (low-memory machines)
+```
+
+Apply the same change to `hop-run.sh` and `hop-server.sh` if you use those tools.
+
+## Adding JDBC drivers and custom libraries
+
+Hop ships with built-in support for many databases, but some JDBC drivers cannot be included in the Apache distribution due to licensing restrictions.
+
+To add a driver manually, place the JAR file in the plugin's `lib` directory:
+
+```
+hop/plugins/databases/mysql/   ← MySQL JDBC driver JAR goes here
+hop/plugins/databases/oracle/  ← Oracle JDBC driver JAR goes here
+```
+
+To make a JAR available across the entire Hop installation rather than for a single plugin, place it in:
+
+```
+hop/lib/core/
+```
+
+## Upgrading Hop
+
+Hop installations are self-contained, so multiple versions can coexist on the same machine. To upgrade:
+
+1. Download the new version and unzip it alongside your existing installation.
+2. If you have set `HOP_CONFIG_FOLDER`, your projects, environments, and settings are already shared — just launch the new version.
+3. If you have not set `HOP_CONFIG_FOLDER`, copy the contents of `hop/config/` from your old installation into the new one.
+
+<Tip>
+  Rename your unzipped folder to include the version number (e.g., `hop-2.10.0`) so you can run multiple Hop versions side by side and compare behavior before fully switching over.
+</Tip>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Core concepts" icon="book-open" href="/concepts">
+    Learn the vocabulary before building your first pipeline or workflow.
+  </Card>
+  <Card title="Hop GUI" icon="layout-dashboard" href="/running/hop-gui">
+    Tour the visual development environment and its perspectives.
+  </Card>
+  <Card title="Projects and environments" icon="folder" href="/projects/overview">
+    Set up a project and configure dev, UAT, and production environments.
+  </Card>
+  <Card title="Run from the command line" icon="terminal" href="/running/hop-run">
+    Execute pipelines and workflows with `hop-run` for CI/CD and scheduling.
+  </Card>
+</CardGroup>

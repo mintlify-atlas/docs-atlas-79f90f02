@@ -1,0 +1,278 @@
+---
+title: "Apache Hop pipeline run configurations: all engines"
+description: "Understand how Apache Hop run configurations decouple pipeline design from execution, and learn to configure local, remote, and Beam-based pipeline engines."
+---
+
+A **pipeline run configuration** is a named metadata object that defines *where* and *how* a pipeline executes. Decoupling execution from design means you can build and test a pipeline locally, then point it at a remote server, a Spark cluster, or Google Dataflow simply by switching the run configuration — with no changes to the pipeline itself.
+
+Every run configuration has a name, an optional description, and an engine type. The engine type determines which additional settings appear. All run configurations are stored as Hop metadata and are available to every pipeline in your project.
+
+## Available engine types
+
+| Engine type | When to use |
+|---|---|
+| **Hop local pipeline engine** | Development, testing, and production jobs on the local machine |
+| **Hop remote pipeline engine** | Execute on a remote Hop Server instance |
+| **Beam Direct pipeline engine** | Local Beam validation and testing |
+| **Beam Flink pipeline engine** | Scale out on Apache Flink |
+| **Beam Spark pipeline engine** | Scale out on Apache Spark |
+| **Beam Dataflow pipeline engine** | Managed scale-out on Google Cloud Dataflow |
+
+<Tip>
+  Consult the [Apache Beam Capability Matrix](https://beam.apache.org/documentation/runners/capability-matrix/) when choosing between Beam runners. Not every Beam feature is supported equally across all runners.
+</Tip>
+
+## Common settings (all engine types)
+
+Every run configuration shares a **Main** tab and a **Variables** tab.
+
+**Main tab:**
+
+| Option | Description |
+|---|---|
+| Name | Unique name for this run configuration |
+| Description | Optional free-text description |
+| Execution information location | Where to store execution history and metrics |
+| Execution data profile | Which data-profiling policy to apply during execution |
+| Engine type | Selects the runtime engine and reveals its settings |
+
+**Variables tab:**
+
+Define key/value pairs that are injected as Hop variables when this configuration is used. Providing a description for each variable is optional but recommended for team readability.
+
+## Creating a run configuration
+
+<Steps>
+  <Step title="Open the run dialog">
+    Click the **Run** toolbar button (or press **F8**) to open the pipeline run dialog.
+  </Step>
+  <Step title="Create a new configuration">
+    Click **New** next to the *Pipeline run configuration* dropdown.
+  </Step>
+  <Step title="Choose an engine type">
+    Enter a name and select the engine type from the dropdown. The dialog expands to show the engine-specific settings.
+  </Step>
+  <Step title="Configure the engine">
+    Fill in the settings relevant to your engine (see sections below). Click **OK** to save.
+  </Step>
+  <Step title="Select and launch">
+    The new configuration appears in the dropdown. Select it and click **Launch**.
+  </Step>
+</Steps>
+
+## Local pipeline engine
+
+The local engine runs pipelines in the same JVM as the Hop GUI or the `hop-run` command-line tool. This is the default configuration for development and is often used in production for single-server deployments.
+
+<Tabs>
+  <Tab title="Performance settings">
+    | Option | Description | Default |
+    |---|---|---|
+    | Row set size | In-memory buffer size (rows) between transforms | 10,000 |
+    | Wait time buffer check (ms) | Polling frequency when a transform's input buffer is empty; lower values increase CPU use | 20 |
+    | Log rows feedback | Log a message every N rows processed | false |
+    | Feedback size in rows | The N in the feedback interval | 50,000 |
+    | Sample type while running in GUI | Which rows to show on the live transform icon: None, First, Last, or Random | Last |
+    | Number of rows to sample in GUI | How many rows to capture for live preview | 100 |
+  </Tab>
+  <Tab title="Correctness settings">
+    | Option | Description | Default |
+    |---|---|---|
+    | Safe mode | Verify that every row has the same field layout as the first row; useful for catching schema drift | false |
+    | Sort transforms | Topologically sort transforms before execution; helps avoid deadlocks in complex graphs | false |
+    | Collect metrics | Gather per-transform performance metrics | false |
+    | Make this pipeline transactional | Use a single database connection per named connection and commit/rollback atomically at pipeline end | false |
+  </Tab>
+</Tabs>
+
+<Note>
+  Transactional mode is not a two-phase commit. A successful commit on one database and a failure on another can still leave data in an inconsistent state across databases.
+</Note>
+
+## Remote pipeline engine
+
+The remote engine submits a pipeline to a running **Hop Server** instance. This allows you to trigger heavy workloads on a dedicated server while designing on your local machine, or to use a Hop Server on a Spark master node as a gateway to a cluster.
+
+**Prerequisites:**
+
+1. A running [Hop Server](/running/hop-server) reachable from your machine.
+2. A **Hop Server** metadata definition in your project pointing to that server.
+
+| Option | Description |
+|---|---|
+| Hop server | The Hop Server metadata object to use |
+| Run Configuration | The run configuration to use *on the server* (often a local config on that machine, but can be any config including Spark) |
+| Server poll delay (ms) | Initial delay before the first status poll (default: 1,000 ms) |
+| Server poll interval (ms) | Time between subsequent status polls (default: 2,000 ms) |
+| Export linked resources to server | Bundle referenced pipelines and workflows into a ZIP and send them to the server |
+| Named resources reference source folder | Local root folder for path rewriting (e.g., `${PROJECT_HOME}`) |
+| Named resources reference target folder | Corresponding path on the server (e.g., `/data/project`) |
+
+When **Export linked resources** is enabled, Hop rewrites all file references. For example, `${PROJECT_HOME}/files/data.csv` becomes `${DATA_PATH_1}/data.csv`, where `DATA_PATH_1` resolves to the server path you specified.
+
+## Beam Direct pipeline engine
+
+The Direct runner executes pipelines locally using the Apache Beam model, making it ideal for validating that a pipeline will behave correctly on a distributed Beam runner before deploying.
+
+| Option | Description |
+|---|---|
+| Number of workers | Thread/subprocess count; set to `0` to use one thread per CPU core |
+| User agent | RFC 2616 user-agent string reported to external services |
+| Temp location | Local path for temporary files |
+| Plugins to stage | Comma-separated list of Hop plugin IDs to include in the Beam execution context |
+| Transform plugin classes | Fully qualified plugin class names |
+| XP plugin classes | Extension-point plugin class names |
+| Streaming Hop transforms flush interval (ms) | How long to batch rows before flushing to a `BATCH`-flagged transform |
+| Hop streaming transforms buffer size | Maximum rows to hold in the streaming buffer |
+| Fat jar file location | Path to the Hop fat jar (see [Beam fat jars](/pipelines/beam#fat-jars)) |
+
+## Beam Flink pipeline engine
+
+The Flink runner submits pipelines to an Apache Flink cluster. It supports both batch and streaming workloads with exactly-once guarantees.
+
+<Tabs>
+  <Tab title="Core settings">
+    | Option | Description | Default |
+    |---|---|---|
+    | The Flink master | Flink JobManager address (`host:port`) or `[local]`, `[collection]`, `[auto]` | `auto` |
+    | Parallelism | Pipeline-wide degree of parallelism; `-1` uses Flink's default | -1 |
+    | Object re-use | Reuse user objects between operators for higher throughput | false |
+    | Batch execution mode | Data exchange mode for batch pipelines; set `BATCH_FORCED` if pipelines deadlock | P |
+  </Tab>
+  <Tab title="Checkpointing">
+    | Option | Description | Default |
+    |---|---|---|
+    | Checkpointing interval (ms) | How often to snapshot state; `-1` disables checkpointing | -1 |
+    | Checkpointing timeout (ms) | Maximum time before a checkpoint is discarded | -1 |
+    | Minimum pause between checkpoints (ms) | Minimum gap between checkpoint triggers | -1 |
+    | Fail on checkpointing errors | Fail the task on checkpoint errors; `false` declines the checkpoint and continues | true |
+    | Number of execution retries | Retries on task failure; `0` disables fault-tolerance; `-1` uses Flink default | -1 |
+    | Execution retry delay (ms) | Delay between retries | -1 |
+    | Retain externalized checkpoints on cancellation | Keep checkpoint data when the job is cancelled | false |
+  </Tab>
+  <Tab title="Bundle and streaming">
+    | Option | Description | Default |
+    |---|---|---|
+    | Maximum bundle size | Max elements per Beam bundle | 1,000 |
+    | Maximum bundle time (ms) | Max time before a bundle is finalized | 1,000 |
+    | Shutdown sources on final watermark | Idle-source shutdown timeout (ms); `Long.MAX_VALUE` when checkpointing | — |
+    | Latency tracking interval (ms) | Interval for latency marks; `≤0` disables | 0 |
+    | Auto watermark interval (ms) | Automatic watermark emission interval | — |
+    | Disable metrics | Disable Beam metrics collection in Flink | false |
+  </Tab>
+</Tabs>
+
+**Running with `flink run`:**
+
+```bash
+bin/flink run \
+  --class org.apache.hop.beam.run.MainBeam \
+  --parallelism 2 \
+  -D PROJECT_HOME=/my/project/home \
+  /path/to/apache-hop-fat.jar \
+  /my/project/home/pipeline.hpl \
+  metadata-export.json \
+  FlinkRunConfig
+```
+
+The `MainBeam` class accepts four positional arguments: pipeline file, metadata JSON export, run configuration name, and (optionally) an environment JSON file.
+
+## Beam Spark pipeline engine
+
+The Spark runner submits pipelines to an Apache Spark cluster using `spark-submit` or by connecting to a Spark master from the Hop GUI or a Hop Server running on the master node.
+
+<Tabs>
+  <Tab title="Core settings">
+    | Option | Description | Default |
+    |---|---|---|
+    | The Spark master | Spark master URL: `local[N]`, `spark://host:port`, `mesos://host:port`, or `yarn` | `local[4]` |
+    | Bundle size | Maximum elements per Beam bundle | — |
+    | Enable metrics sink | Expose metrics via Spark's JSON metrics servlet | — |
+  </Tab>
+  <Tab title="Streaming settings">
+    | Option | Description | Default |
+    |---|---|---|
+    | Streaming: batch interval (ms) | `StreamingContext` batch duration | 1,000 |
+    | Streaming: checkpoint directory | Directory for streaming state checkpoints (use HDFS/S3/GCS for durability) | local `/tmp` |
+    | Streaming: checkpoint duration (ms) | Checkpoint interval for state |  |
+    | Streaming: maximum records per batch | Cap on records processed per batch interval | — |
+    | Streaming: minimum read time (ms) | Minimum elapsed time per read | — |
+  </Tab>
+</Tabs>
+
+**Running with `spark-submit`:**
+
+```bash
+spark-submit \
+  --master spark://master-host:7077 \
+  --class org.apache.hop.beam.run.MainBeam \
+  --driver-java-options '-DPROJECT_HOME=/my/project/home' \
+  hop-fat.jar \
+  /my/project/home/pipeline.hpl \
+  metadata-export.json \
+  SparkRunConfig
+```
+
+<Tip>
+  Use `local[4]` as the Spark master for embedded local testing. Replace `4` with `*` to let Spark choose the thread count automatically.
+</Tip>
+
+## Beam Dataflow pipeline engine
+
+The Dataflow runner submits pipelines to Google Cloud Dataflow, a fully managed, auto-scaling Apache Beam service.
+
+**Prerequisites** — complete the [Cloud Dataflow quickstart](https://cloud.google.com/dataflow/docs/quickstarts) and enable the required APIs:
+
+- Cloud Dataflow, Compute Engine, Stackdriver Logging, Cloud Storage, Cloud Storage JSON, Cloud Resource Manager.
+
+**Required environment variable (local machine):**
+
+```bash
+export GOOGLE_APPLICATION_CREDENTIALS=/path/to/google-key.json
+```
+
+<Tabs>
+  <Tab title="Project and identity">
+    | Option | Description |
+    |---|---|
+    | Project ID | Your GCP project ID |
+    | Service Account | Service account email to run the Dataflow job; leave blank to use the default GCE service account |
+    | Application name | Job name as it appears in the Dataflow jobs list |
+    | User agent | RFC 2616 user-agent string |
+  </Tab>
+  <Tab title="Workers and compute">
+    | Option | Description |
+    |---|---|
+    | Initial number of workers | Starting Compute Engine instance count |
+    | Maximum number of workers | Maximum Compute Engine instances (enables autoscaling beyond the initial count) |
+    | Auto-scaling algorithm | `THROUGHPUT_BASED` to enable autoscaling; `NONE` to disable |
+    | Worker machine type | Compute Engine machine type (n1 recommended; f1/g1 shared-core not covered by SLA) |
+    | Worker disk type | Persistent disk type full URL (e.g., `compute.googleapis.com/.../pd-ssd`) |
+    | Disk size in GB | Worker disk size; minimum 30 GB to accommodate the boot image |
+    | Region | Compute Engine region for worker VMs (cannot be combined with Zone) |
+    | Zone | Specific zone for worker VMs (cannot be combined with Region) |
+    | Network | GCE network for worker VMs |
+    | Subnetwork | GCE subnetwork for worker VMs |
+  </Tab>
+  <Tab title="Storage and staging">
+    | Option | Description |
+    |---|---|
+    | Staging location | GCS path for staged local files (must start with `gs://`) |
+    | Temp location | GCS path for temporary files (must start with `gs://`) |
+    | Fat jar file location | Path to the Hop fat jar to deploy to Dataflow workers |
+    | Plugins to stage | Comma-separated Hop plugin IDs |
+    | Transform plugin classes | Fully qualified plugin class names |
+    | XP plugin classes | Extension-point plugin class names |
+    | Dataflow Service Options | Catch-all comma-separated `option=value` pairs passed to the Dataflow service |
+  </Tab>
+  <Tab title="Streaming buffer">
+    | Option | Description |
+    |---|---|
+    | Streaming Hop transforms flush interval (ms) | Maximum time to hold rows before flushing to a `BATCH`-flagged transform |
+    | Hop streaming transforms buffer size | Maximum row count in the streaming buffer |
+  </Tab>
+</Tabs>
+
+<Warning>
+  Dataflow disables certain TLS algorithms (`SSLv3, RC4, DES, MD5withRSA, DH keySize < 1024, EC keySize < 224, 3DES_EDE_CBC`) to harden the JVM security posture. This can affect connectivity to services like Kafka or Neo4j Aura that require those algorithms. Open a GitHub issue if you need this to be configurable.
+</Warning>

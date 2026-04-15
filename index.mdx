@@ -1,97 +1,81 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Apache Hop documentation — data orchestration platform"
+description: "Apache Hop is an open-source data orchestration and ETL platform for designing and running pipelines and workflows across multiple execution engines."
 ---
 
-## Setting up
+Apache Hop (Hop Orchestration Platform) is a visual data engineering platform built around a metadata-driven architecture. Design pipelines and workflows in the Hop GUI, then execute them on the native engine, Apache Spark, Apache Flink, or Google Dataflow — without changing your code.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Introduction" icon="house" href="/introduction">
+    Learn what Apache Hop is, its architecture, and core use cases.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Core Concepts" icon="lightbulb" href="/concepts">
+    Understand pipelines, workflows, transforms, actions, and metadata.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Installation" icon="download" href="/installation">
+    Install and configure Apache Hop on your system or in Docker.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Hop GUI" icon="desktop" href="/running/hop-gui">
+    Explore the visual design environment for pipelines and workflows.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Build data pipelines
 
-Everything you need to create world-class documentation.
+<CardGroup cols={2}>
+  <Card title="Pipelines" icon="diagram-project" href="/pipelines/overview">
+    Design parallel data processing flows using hundreds of built-in transforms.
+  </Card>
+  <Card title="Transforms reference" icon="puzzle-piece" href="/pipelines/transforms">
+    Browse the full library of pipeline transforms for reading, writing, and transforming data.
+  </Card>
+  <Card title="Workflows" icon="circle-nodes" href="/workflows/overview">
+    Orchestrate multi-step processes and coordinate pipeline execution.
+  </Card>
+  <Card title="Workflow actions" icon="list-check" href="/workflows/actions">
+    Reference for all built-in workflow actions including SQL, FTP, and process execution.
+  </Card>
+</CardGroup>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+## Run and deploy
 
-## Need inspiration?
+<CardGroup cols={2}>
+  <Card title="Run configurations" icon="gears" href="/pipelines/run-configurations">
+    Configure execution environments for native, remote, and Beam-based runs.
+  </Card>
+  <Card title="Apache Beam" icon="bolt" href="/pipelines/beam">
+    Execute pipelines at scale on Spark, Flink, or Google Dataflow.
+  </Card>
+  <Card title="Hop Server" icon="server" href="/running/hop-server">
+    Deploy Hop Server for remote execution and REST API access.
+  </Card>
+  <Card title="Docker & Kubernetes" icon="docker" href="/running/docker">
+    Run Apache Hop in containers with the official Docker images.
+  </Card>
+</CardGroup>
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+## Extend and integrate
+
+<CardGroup cols={2}>
+  <Card title="Plugin development" icon="plug" href="/developer/plugin-development">
+    Extend Hop with custom transforms, actions, and metadata types.
+  </Card>
+  <Card title="REST API reference" icon="code" href="/developer/rest-api">
+    Manage server execution and monitor pipelines via the Hop Server REST API.
+  </Card>
+</CardGroup>
+
+<Steps>
+  <Step title="Install Apache Hop">
+    Download the latest release and unzip it. Apache Hop requires Java 21 and runs on Windows, macOS, and Linux. See [Installation](/installation) for details.
+  </Step>
+  <Step title="Create your first project">
+    Open Hop GUI and create a new project. Projects organize your pipelines, workflows, and configuration files. See [Projects & Environments](/projects/overview).
+  </Step>
+  <Step title="Build a pipeline">
+    Drag transforms onto the canvas, connect them with hops, and configure each step. Run your pipeline locally to validate your data flow. See [Pipelines](/pipelines/overview).
+  </Step>
+  <Step title="Deploy to production">
+    Choose a run configuration — native local, remote Hop Server, or Apache Beam — and execute at scale. See [Run Configurations](/pipelines/run-configurations).
+  </Step>
+</Steps>

@@ -1,0 +1,335 @@
+---
+title: "How to contribute to Apache Hop: code, docs, and tests"
+description: "How to contribute code, documentation, translations, and testing to Apache Hop — from forking the repo to submitting a pull request on GitHub."
+---
+
+Apache Hop is developed by an open, welcoming community. Everyone is invited to contribute — whether you write Java code, improve documentation, translate the UI, test release candidates, or answer questions from other users. This guide covers the practical steps for getting involved.
+
+<CardGroup cols={2}>
+  <Card title="Code" icon="code">
+    Fix bugs, add transforms and actions, or improve the engine. Java 21 and Maven are required.
+  </Card>
+  <Card title="Documentation" icon="book-open">
+    Improve the user manual or developer guide. Documentation lives alongside the source code in the same repository.
+  </Card>
+  <Card title="Testing" icon="flask-conical">
+    Run the test suite, test release candidates, or write new unit and integration tests.
+  </Card>
+  <Card title="Community support" icon="messages-square">
+    Answer questions on GitHub Discussions, Slack, or Stack Overflow. Every answer helps someone.
+  </Card>
+</CardGroup>
+
+## Ways to contribute
+
+- **Report a bug**: Open a [GitHub Issue](https://github.com/apache/hop/issues). Include a detailed description and steps to reproduce.
+- **Submit code**: Follow the fork-and-pull-request workflow described below.
+- **Review pull requests**: Read the [Code Review Guide](https://hop.apache.org/community/contribution-guides/code-review-guide/) and comment on open PRs.
+- **Improve documentation**: Follow the [Documentation Contribution Guide](https://hop.apache.org/community/contribution-guides/documentation-contribution-guide/).
+- **Translate Hop**: Follow the [Translation Contribution Guide](https://hop.apache.org/community/contribution-guides/translation-contribution-guide/).
+- **Help prepare releases**: Follow the [Release Contribution Guide](https://hop.apache.org/community/contribution-guides/release-contribution-guide/).
+- **Spread the word**: Write a blog post, give a talk, or organize a meetup.
+
+For questions not covered here, ask on the [mailing lists](https://hop.apache.org/community/mailing-list/) or join the [Hop Slack workspace](https://hop.apache.org/community/tools/).
+
+---
+
+## Setting up your development environment
+
+<Steps>
+  <Step title="Install prerequisites">
+    You need:
+
+    - **Java 21** (the `target.jdk.version` in the root `pom.xml`)
+    - **Apache Maven** (any recent version)
+    - **Git**
+    - **IntelliJ IDEA** (recommended) — the community edition works fine
+
+    Verify your Java version:
+
+    ```bash
+    java -version
+    ```
+
+    You should see `openjdk 21` or equivalent.
+  </Step>
+
+  <Step title="Fork the repository">
+    Go to [github.com/apache/hop](https://github.com/apache/hop) and click **Fork** at the top right. This creates your own copy of the codebase under your GitHub account. You can work on your fork freely without affecting the main repository.
+
+    In the instructions below, `origin` refers to your fork and `upstream` refers to `apache/hop`.
+  </Step>
+
+  <Step title="Clone your fork">
+    ```bash
+    git clone git@github.com:YourAccount/hop.git
+    cd hop
+    ```
+  </Step>
+
+  <Step title="Add the upstream remote">
+    ```bash
+    git remote add upstream git@github.com:apache/hop.git
+    ```
+
+    This lets you pull the latest changes from the main Hop codebase at any time.
+  </Step>
+
+  <Step title="Import into IntelliJ IDEA">
+    Open IntelliJ IDEA and choose **File → New → Project from existing sources**. Navigate to your `hop/` folder and select **Import from external model: Maven**.
+
+    IntelliJ will index the Maven modules and set up the project automatically.
+
+    Alternatively, you can develop in a browser using [Gitpod](http://gitpod.io). After connecting via JetBrains Gateway with the Gitpod plugin, the workspace runs exactly like a local environment. A desktop for running Hop GUI is accessible by prefixing your workspace URL with `6080`, for example `https://6080-your-gitpod-url.gitpod.io`.
+  </Step>
+
+  <Step title="Install the code formatter">
+    All Hop code is formatted with **google-java-format**. Install the plugin in IntelliJ IDEA:
+
+    1. Go to **File → Settings → Plugins**.
+    2. Open the **Marketplace** tab.
+    3. Search for `google-java-format` by Google.
+    4. Install and restart IntelliJ IDEA.
+
+    Every pull request is automatically reformatted by the CI system, so your code will be reformatted even if you forget — but installing the plugin keeps local diffs clean.
+  </Step>
+
+  <Step title="Configure the Apache license header">
+    Set up an APL copyright header template in IntelliJ so new files are created with the correct header automatically:
+
+    1. Go to **File → Settings → Editor → Copyright**.
+    2. Create a new profile named `APL`.
+    3. Paste this content:
+
+    ```
+    Licensed to the Apache Software Foundation (ASF) under one or more
+    contributor license agreements.  See the NOTICE file distributed with
+    this work for additional information regarding copyright ownership.
+    The ASF licenses this file to You under the Apache License, Version 2.0
+    (the "License"); you may not use this file except in compliance with
+    the License.  You may obtain a copy of the License at
+
+          http://www.apache.org/licenses/LICENSE-2.0
+
+    Unless required by applicable law or agreed to in writing, software
+    distributed under the License is distributed on an "AS IS" BASIS,
+    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+    See the License for the specific language governing permissions and
+    limitations under the License.
+    ```
+
+    4. Set `APL` as the default profile for all files.
+  </Step>
+</Steps>
+
+---
+
+## Building the project
+
+### Full build with tests
+
+```bash
+mvn clean install
+```
+
+This compiles every module and runs all unit tests. Expect the first build to take several minutes as Maven downloads dependencies.
+
+### Verify license headers
+
+Every file you add or modify must have the APL license header. Verify compliance with:
+
+```bash
+mvn apache-rat:check
+```
+
+<Warning>
+  Run both `mvn clean install` and `mvn apache-rat:check` before opening a pull request. PRs that fail either check will not be merged.
+</Warning>
+
+### Fast build (skip tests)
+
+For rapid iteration during development, skip tests and parallelize across CPU cores:
+
+```bash
+mvn -T4 -DskipTests=true clean install
+```
+
+Replace `4` with the number of CPU threads you want to allocate.
+
+### Running Hop GUI after a build
+
+```bash
+cd assemblies/client/target
+unzip hop-client-*.zip
+cd hop
+```
+
+On Linux or macOS:
+
+```bash
+./hop-gui.sh
+```
+
+On Windows:
+
+```bash
+hop-gui.bat
+```
+
+---
+
+## Debugging
+
+### Linux and macOS
+
+Edit the launch script and uncomment the debug line:
+
+```bash
+# Uncomment to enable remote debugging on port 5005
+HOP_OPTIONS="${HOP_OPTIONS} -Xdebug -Xnoagent -Xrunjdwp:transport=dt_socket,server=y,suspend=n,address=5005"
+```
+
+Then in IntelliJ IDEA, use **Run → Attach to process** to connect a remote debugger on port `5005`.
+
+### Windows
+
+```bash
+hop-gui.bat DEBUG
+```
+
+Then use IntelliJ's **Run → Attach to process** menu.
+
+---
+
+## Making changes
+
+### Create a branch
+
+Work on a dedicated branch rather than directly on `main`:
+
+```bash
+git checkout -b my-feature-branch
+```
+
+### Commit with a GitHub issue reference
+
+Every commit message must reference a GitHub issue number:
+
+```bash
+git commit -m "#12345: Short description of the change" .
+```
+
+### Keep your fork up to date
+
+Fetch and rebase against `upstream/main` before opening a pull request:
+
+```bash
+git fetch upstream main
+git pull --rebase upstream main
+git push --force-with-lease origin my-feature-branch
+```
+
+---
+
+## Submitting a pull request
+
+<Steps>
+  <Step title="Build and verify">
+    Before pushing, make sure the full build passes:
+
+    ```bash
+    mvn clean install
+    mvn apache-rat:check
+    ```
+  </Step>
+
+  <Step title="Push your branch">
+    ```bash
+    git push origin my-feature-branch
+    ```
+  </Step>
+
+  <Step title="Open the pull request">
+    Go to your fork on GitHub. GitHub will show a banner prompting you to create a pull request from your recently pushed branch. Click **Compare & pull request**.
+
+    In the PR description:
+    - Reference the GitHub issue: `Closes #12345`
+    - Summarize what changed and why
+    - Note anything reviewers should pay attention to
+  </Step>
+
+  <Step title="Wait for CI checks">
+    The CI system builds the project, runs all tests, checks license headers, and reformats code. You can monitor progress directly on the pull request page. If any check fails, push a fix to your branch — it will be added to the open PR automatically and re-trigger the checks.
+  </Step>
+
+  <Step title="Address review feedback">
+    Committers will review your PR and may request changes. Push additional commits to your branch to address their comments. Once approved, a committer will merge the PR.
+  </Step>
+</Steps>
+
+### Reviewing someone else's pull request
+
+To check out a PR locally for testing or review:
+
+```bash
+# Fetch the PR branch (replace 1234 with the PR number)
+git fetch upstream pull/1234/head:pr1234
+git checkout pr1234
+```
+
+Build and test as normal, then leave your feedback as PR comments on GitHub.
+
+---
+
+## Testing
+
+Unit tests live alongside the source code in each Maven module under `src/test/java/`. Run only a specific module's tests to save time during development:
+
+```bash
+mvn test -pl engine
+```
+
+Run a single test class:
+
+```bash
+mvn test -pl engine -Dtest=MyTestClass
+```
+
+When writing new tests, follow the existing patterns in each module. JUnit 5 (`junit.version=6.0.3` as configured in the root POM — this is the JUnit Platform version) and Mockito are the standard testing frameworks.
+
+---
+
+## Contributor License Agreement
+
+If you plan to contribute significant amounts of code, you must submit an Apache Individual Contributor License Agreement (ICLA) to the ASF. The ICLA establishes the terms under which your intellectual property is contributed and protects both you and the project.
+
+If you are contributing on behalf of an employer, a Corporate CLA (CCLA) may also be required. Note that a CCLA does not replace the individual ICLA — both are needed.
+
+More information is available at [apache.org/licenses](https://www.apache.org/licenses/).
+
+---
+
+## Becoming a committer
+
+There is no formal application process. Committer candidates are community members who have demonstrated sustained, high-quality contributions over time — through code, documentation, reviews, or community support. Current committers and PMC members nominate and vote on candidates.
+
+If you want to become a committer, the best path is to keep contributing, engage with the community, and talk to existing committers.
+
+---
+
+## Community channels
+
+<CardGroup cols={2}>
+  <Card title="Mailing lists" icon="mail" href="https://hop.apache.org/community/mailing-list/">
+    The primary channel for project decisions, release votes, and general discussion.
+  </Card>
+  <Card title="GitHub Discussions" icon="github" href="https://github.com/apache/hop/discussions">
+    Questions, ideas, and show-and-tell. A good place to ask before opening an issue.
+  </Card>
+  <Card title="Slack" icon="slack" href="https://hop.apache.org/community/tools/">
+    Real-time chat with the community. Join instructions at the link.
+  </Card>
+  <Card title="GitHub Issues" icon="circle-alert" href="https://github.com/apache/hop/issues">
+    Bug reports and feature requests. Search before opening a new issue.
+  </Card>
+</CardGroup>

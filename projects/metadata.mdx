@@ -1,0 +1,199 @@
+---
+title: "Apache Hop metadata types and metadata-driven design"
+description: "How Apache Hop stores all configuration as reusable JSON metadata objects — connections, run configs, logging — managed through the Metadata perspective."
+---
+
+Apache Hop's core design principle is that orchestration and transformation logic should not be embedded in custom code. Instead, every configurable aspect of a pipeline or workflow — database connections, execution engines, logging destinations, server registrations — is expressed as a **metadata object**: a named, reusable JSON document stored in the project's `metadata/` folder. This metadata-driven architecture decouples *what* your pipelines do from *how* and *where* they run, making projects portable, maintainable, and testable without changing a single line of logic.
+
+## What metadata-driven means in practice
+
+When a pipeline references a database connection called `CRM`, it does not embed connection parameters directly. Instead, it references the metadata object by name. At runtime, Hop reads the `CRM` object from the active project's metadata folder, resolves any variable placeholders using the active environment's values, and establishes the connection.
+
+This indirection provides three concrete benefits:
+
+- **Portability** — the same pipeline runs in development, UAT, and production by swapping the active environment, not by editing the pipeline.
+- **Reusability** — the `CRM` connection can be referenced by dozens of transforms across many pipelines without duplication.
+- **Maintainability** — changing the connection type or schema name means editing one JSON file, not hunting through every pipeline that touches the database.
+
+## How metadata is stored
+
+Project metadata lives under `${PROJECT_HOME}/metadata` by default. You can override this path using the `metadataBaseFolder` field in `project-config.json` or by setting the `HOP_METADATA_FOLDER` environment variable.
+
+The folder is organized as one subdirectory per metadata type, each containing one JSON file per named object:
+
+```bash
+metadata/
+├── cassandra-connection/
+├── dataset/
+├── file-definition/
+├── git/
+├── mongodb-connection/
+├── neo4j-connection/
+├── neo4j-graph-model/
+├── partition/
+├── pipeline-log/
+├── pipeline-probe/
+├── pipeline-run-configuration/
+│   ├── local.json
+│   └── Spark.json
+├── rdbms/
+│   └── crm.json
+├── schema-definition/
+├── server/
+├── splunk/
+├── unit-test/
+├── web-service/
+├── workflow-log/
+└── workflow-run-configuration/
+    └── local.json
+```
+
+Because metadata objects are plain JSON files in a predictable folder structure, they are easy to version-control, diff, and promote between environments using standard Git workflows.
+
+<Note>
+  Pipelines (`.hpl`) and workflows (`.hwf`) are stored as XML for historical reasons, and live in the project home folder rather than the metadata folder. All other configuration objects use JSON and reside under `metadata/`.
+</Note>
+
+## The Metadata perspective in Hop GUI
+
+Hop GUI provides a dedicated **Metadata perspective** for creating, editing, and browsing all metadata objects in the active project. Open it from the perspective switcher on the left-hand side of the GUI (or press the keyboard shortcut for the metadata perspective).
+
+The perspective shows a tree of metadata types. Expanding a type lists the named objects of that type in the active project — including objects inherited from parent projects. Double-clicking an object opens its editor; right-clicking provides options to create, duplicate, or delete objects.
+
+<Tip>
+  Metadata objects inherited from a parent project appear in the tree but cannot be edited in the child project. To override an inherited object, create a new object with the same name in the child project — child objects take precedence over parent objects during resolution.
+</Tip>
+
+## Key metadata types
+
+The following metadata types ship with Apache Hop by default. Because metadata types are implemented as plugins, the exact list in your installation may vary.
+
+<AccordionGroup>
+  <Accordion title="Relational Database Connection">
+    Stores all parameters needed to connect to a relational database: connection type, hostname, port, database name, username, password, and JDBC options. Hop ships with drivers for dozens of databases out of the box; a Generic connection type covers any JDBC-compatible database not explicitly listed.
+
+    Best practice: use variable placeholders (`${DB_HOST}`, `${DB_PASSWORD}`) for every infrastructure parameter so that the connection object itself is environment-neutral.
+
+    **Stored as:** `metadata/rdbms/<name>.json`
+  </Accordion>
+
+  <Accordion title="Pipeline Run Configuration">
+    Defines *how* a pipeline executes: which engine to use (Local, Beam/Spark, Beam/Flink, Beam/DataFlow, etc.), the number of rows per internal buffer, and any engine-specific variables. A single pipeline can be tested locally with the Local engine and run at scale on Spark simply by changing the active run configuration.
+
+    **Stored as:** `metadata/pipeline-run-configuration/<name>.json`
+  </Accordion>
+
+  <Accordion title="Workflow Run Configuration">
+    The workflow equivalent of a Pipeline Run Configuration. Specifies the execution engine and variables for workflows. Multiple run configurations let you direct workflows to different runtimes (local execution versus a remote Hop Server) without modifying the workflow itself.
+
+    **Stored as:** `metadata/workflow-run-configuration/<name>.json`
+  </Accordion>
+
+  <Accordion title="Hop Server">
+    Registers a remote Hop Server instance — a lightweight web server that hosts a Hop runtime for distributed execution. The server definition stores the hostname or IP address, port, optional web application name, credentials, and whether to use HTTPS.
+
+    Once registered, transforms and workflow actions can target the server by name, and Hop GUI can monitor remote execution status through the server's web interface.
+
+    **Stored as:** `metadata/server/<name>.json`
+  </Accordion>
+
+  <Accordion title="MongoDB Connection">
+    Describes a connection to a MongoDB cluster: hostname, port, database name, authentication mechanism, and connection options. Used by MongoDB-specific transforms and actions to read and write documents.
+
+    **Stored as:** `metadata/mongodb-connection/<name>.json`
+  </Accordion>
+
+  <Accordion title="Neo4j Connection">
+    A shared connection definition for a Neo4j graph database server. Consumed by Neo4j-specific transforms and the optional Neo4j execution logging integration, which records pipeline and workflow run history as a graph.
+
+    **Stored as:** `metadata/neo4j-connection/<name>.json`
+  </Accordion>
+
+  <Accordion title="Pipeline Log">
+    Configures logging for pipeline execution by pointing to another pipeline that will receive and process log rows. This lets you route execution logs to any destination — a database table, a file, a messaging system — without changing the logged pipeline.
+
+    **Stored as:** `metadata/pipeline-log/<name>.json`
+  </Accordion>
+
+  <Accordion title="Workflow Log">
+    The workflow equivalent of Pipeline Log. Routes workflow execution events and action results to a logging pipeline.
+
+    **Stored as:** `metadata/workflow-log/<name>.json`
+  </Accordion>
+
+  <Accordion title="Pipeline Probe">
+    Streams rows flowing through a specific transform in a running pipeline to a separate pipeline in real time. Useful for monitoring, sampling, or feeding a live dashboard without interrupting the main data flow.
+
+    **Stored as:** `metadata/pipeline-probe/<name>.json`
+  </Accordion>
+
+  <Accordion title="Execution Information Location">
+    Defines where Apache Hop stores execution metadata (status, timing, row counts) after a pipeline or workflow finishes. Supported backends include local files, a remote Hop Server, Neo4j, and Elasticsearch.
+
+    **Stored as:** `metadata/execution-information-location/<name>.json`
+  </Accordion>
+
+  <Accordion title="Data Set">
+    A static, pre-defined collection of rows used in pipeline unit tests as input data or expected golden output. Data sets are stored as CSV files in the project's datasets folder; the metadata object points to the file and describes the schema.
+
+    **Stored as:** `metadata/dataset/<name>.json`
+  </Accordion>
+
+  <Accordion title="Pipeline Unit Test">
+    Associates a pipeline with one or more data sets to form a repeatable unit test. The test definition specifies which data set to inject at which transform and which golden data set to compare output against. Unit tests run from within Hop GUI or from the command line via `hop-run`.
+
+    **Stored as:** `metadata/unit-test/<name>.json`
+  </Accordion>
+
+  <Accordion title="Static Schema Definition">
+    Defines a reusable field layout (name, type, format, length) that can be referenced across multiple pipelines to enforce a consistent schema without duplicating field definitions.
+
+    **Stored as:** `metadata/schema-definition/<name>.json`
+  </Accordion>
+
+  <Accordion title="Variable Resolver">
+    A plugin-backed metadata type that resolves variable values at runtime from an external source — a key store, HashiCorp Vault, AWS Secrets Manager, Azure Key Vault, or a custom pipeline. Use the `#{name:key:element}` syntax to reference a resolver in any variable-supporting field.
+
+    **Stored as:** `metadata/variable-resolver/<name>.json`
+  </Accordion>
+
+  <Accordion title="Mail Server Connection">
+    Stores SMTP/IMAP server parameters (host, port, protocol, TLS settings, credentials) for reuse across workflow actions that send email notifications.
+
+    **Stored as:** `metadata/mail-server-connection/<name>.json`
+  </Accordion>
+
+  <Accordion title="REST Connection">
+    Describes connection parameters for a REST API endpoint: base URL, authentication type, and headers. Used by REST-related transforms and actions to avoid repeating connection details in every transform that calls the same API.
+
+    **Stored as:** `metadata/rest-connection/<name>.json`
+  </Accordion>
+</AccordionGroup>
+
+## Metadata inheritance across projects
+
+Because a project can declare a **parent project**, metadata objects defined in the parent are automatically available to all child projects without copying. The resolution order is:
+
+1. Active project's own metadata folder
+2. Parent project's metadata folder
+3. Grandparent project's metadata folder (and so on up the chain)
+
+A child project can override any inherited object by creating a metadata object with the same type and name in its own metadata folder.
+
+<Info>
+  This inheritance mechanism is the recommended way to share infrastructure definitions — standard database connections, common run configurations — across multiple teams or products without duplicating JSON files.
+</Info>
+
+## Working with metadata from the command line
+
+Metadata objects can be created and modified through the `hop-conf` command-line tool, which is useful for automated provisioning and CI/CD pipelines:
+
+```bash
+# List all metadata types in the active project
+hop-conf.sh --list-metadata-types
+
+# Export all metadata to a single JSON file
+hop-conf.sh --export-metadata --output /tmp/project-metadata.json
+```
+
+For deployments that need to inject metadata without a Hop GUI session, the metadata folder can also be managed directly by placing correctly structured JSON files in the appropriate subdirectory. The JSON schema for each type mirrors the fields shown in the Hop GUI editor for that type.

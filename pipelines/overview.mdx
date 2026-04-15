@@ -1,0 +1,172 @@
+---
+title: "Building Apache Hop data pipelines: a complete guide"
+description: "Learn how Apache Hop pipelines process data using parallel transforms connected by hops — and how to create, run, preview, and debug them."
+---
+
+Pipelines are one of the two core building blocks in Apache Hop (alongside workflows). A pipeline defines *how* data moves: it reads from one or more sources, applies any number of operations — joins, lookups, calculations, filters — and writes the results to one or more targets. Unlike a sequential script, every transform in a pipeline runs simultaneously the moment execution starts, making pipelines naturally parallel and highly efficient for large data volumes.
+
+## Core concepts
+
+### Transforms and hops
+
+A pipeline is a **network** of transforms connected by **hops**.
+
+- **Transforms** are granular, single-purpose units of work. Each transform is designed and optimized for exactly one task — reading a CSV, filtering rows, calling a REST endpoint, or writing to a database table. The power comes from chaining them together.
+- **Hops** are the directed connections that carry rows of data from one transform to the next. Hops are uni-directional (data never flows backward) and transform-agnostic — the hop itself knows nothing about the transforms on either end. A hop can be enabled or disabled at any time.
+
+### Parallel execution model
+
+All transforms in a pipeline are started at the same time and process data concurrently. In a pipeline that reads 25 million rows from a file, enriches them from a database lookup, filters by a condition, and writes to two targets, all seven transforms are active simultaneously:
+
+- The file reader pushes rows downstream as fast as it reads them.
+- The lookup transform processes rows the moment they arrive.
+- The filter and writers begin their work while the file reader is still reading.
+
+This streaming, in-process parallelism is the defining characteristic of Hop pipelines and is what separates them from sequential workflow actions.
+
+<Note>
+  Pipelines and workflows operate very differently. Workflows execute actions one at a time in a defined order (with conditional branching). Pipelines run all transforms in parallel as a data-streaming network.
+</Note>
+
+### Routing data
+
+A pipeline is primarily a streaming network, but targeted routing is possible:
+
+- **Filter Rows** — sends rows to one of two downstream transforms based on a condition (true path / false path).
+- **Switch / Case** — routes rows to different targets based on a field value.
+- **Error handling** — diverts rows that cause transform errors to a separate error stream rather than halting the entire pipeline.
+
+## The pipeline editor
+
+The Hop GUI pipeline editor gives you a canvas for assembling transforms and a toolbar with the actions you use most often.
+
+| Action | Description |
+|---|---|
+| Run | Start pipeline execution |
+| Pause / Stop | Pause or halt a running pipeline |
+| Preview & debug | Inspect rows mid-pipeline; optionally pause on a breakpoint condition |
+| Undo / Redo | Step backward or forward through canvas edits |
+| Align / Distribute | Snap selected transforms to a grid or distribute them evenly |
+| Print | Print the pipeline canvas |
+
+Right-clicking any transform on the canvas opens a context menu with additional actions including editing the transform's metadata, setting the number of parallel copies, configuring error handling, assigning a partition schema, and running a live sniff of that transform's output.
+
+## Creating a pipeline
+
+<Steps>
+  <Step title="Open the new pipeline dialog">
+    Use the **File → New** menu or the new-item toolbar button and select **Pipeline**. A blank canvas opens in the editor.
+  </Step>
+  <Step title="Add transforms">
+    Click anywhere on the empty canvas to open the transform search dialog. Type part of the transform name, category, or tag to filter the list, then click the transform to place it on the canvas. Repeat for every transform you need.
+  </Step>
+  <Step title="Connect transforms with hops">
+    Create a hop between two transforms using any of these gestures:
+    - **Shift-drag** — hold Shift, click the source transform, drag to the target.
+    - **Scroll-click drag** — click with the scroll button and drag to the target.
+    - **Context menu** — click the source transform and choose **Create hop**, then click the target.
+
+    When the source transform supports multiple output types (e.g., Filter Rows produces a true and a false hop), Hop will ask which type of hop to create.
+  </Step>
+  <Step title="Configure each transform">
+    Double-click any transform to open its settings dialog. Each transform has its own configuration options; refer to the [transforms reference](/pipelines/transforms) for details.
+  </Step>
+  <Step title="Set pipeline properties (optional)">
+    Double-click the canvas background to open the **Pipeline properties** dialog. Here you can set a name, description, version, status (draft / production), parameters, and performance-monitoring options.
+  </Step>
+  <Step title="Save">
+    Use **File → Save** or `Ctrl+S` / `Cmd+S`. For a new pipeline, a file browser lets you choose where to store the `.hpl` file.
+  </Step>
+</Steps>
+
+## Running a pipeline
+
+<Tabs>
+  <Tab title="From the GUI">
+    Click the **Run** button in the toolbar, select **Run → Start execution** from the menu, or press **F8**.
+
+    In the run dialog, select an existing pipeline run configuration or click **New** to create one. Choose a log level and then click **Launch**.
+
+    After execution, each transform shows a green check mark (success) or a red triangle (error). Click the small grid icon on any transform to preview the rows it processed.
+  </Tab>
+  <Tab title="From the command line">
+    Use `hop-run.sh` (Linux/macOS) or `hop-run.bat` (Windows):
+
+    ```bash
+    sh hop-run.sh \
+      --file /path/to/pipeline.hpl \
+      --runconfig "Local pipeline" \
+      --level Basic
+    ```
+  </Tab>
+</Tabs>
+
+### Log levels
+
+| Level | Description |
+|---|---|
+| Nothing | No log output |
+| Error | Errors only |
+| Minimal | Minimal output |
+| Basic | Default — balanced output |
+| Detailed | Verbose per-transform output |
+| Debugging | Maximum verbosity |
+| Row Level | Logs individual rows |
+
+## Previewing and debugging
+
+The **Preview & debug** feature (toolbar icon, **Run → Preview & debug**, or the transform context menu) lets you inspect rows at any point in the pipeline and optionally pause execution when a condition matches.
+
+1. Open Preview & debug and choose the transform whose output you want to inspect.
+2. Set **Retrieve first rows** to the number of rows to capture.
+3. Optionally enable **Pause on breakpoint** and define a condition expression.
+4. Click **Quick Launch**. The pipeline runs and the collected rows appear in the preview window when execution pauses or completes.
+
+<Tip>
+  Use "Sniff output" from the transform context menu during a live run to see a real-time stream of the last 50 rows passing through that transform — without restarting the pipeline.
+</Tip>
+
+## Error handling
+
+By default, when a transform encounters a fatal error the entire pipeline halts. For cases where you want to handle errors gracefully — for example, routing invalid date strings to a quarantine table rather than stopping the load — Hop supports per-transform error handling.
+
+To configure it, click a transform that supports error handling, choose **Transform error handling** from the context menu, and fill in the dialog:
+
+| Option | Description |
+|---|---|
+| Target transform | The transform that receives error rows |
+| Enable error handling | Turns on error routing for this transform |
+| Nr of errors field | Field name for the error count |
+| Error description field | Field name for the human-readable error message |
+| Error fields field | Field name listing which fields caused the error |
+| Error codes field | Field name for the error code |
+| Max nr errors allowed | Pipeline fails if this count is exceeded |
+| Max % errors allowed | Pipeline fails if this percentage is exceeded |
+| Min rows before % check | Minimum rows to process before the percentage check activates |
+
+The error hop is rendered in red on the canvas to distinguish it from normal data hops.
+
+<Warning>
+  Not all transforms support error handling. The **Transform error handling** option only appears in the context menu for transforms that expose this capability.
+</Warning>
+
+## Execution metrics
+
+After each run, the **Execution Results** panel at the bottom of the editor shows two tabs:
+
+- **Transform Metrics** — per-transform row counts (read, written, input, output, rejected, errors) and timing.
+- **Logging** — the full pipeline log at the level you selected when launching.
+
+## Next steps
+
+<CardGroup cols={3}>
+  <Card title="Transforms reference" icon="wrench" href="/pipelines/transforms">
+    Browse every transform category and learn about parallel copies and partitioning.
+  </Card>
+  <Card title="Run configurations" icon="play" href="/pipelines/run-configurations">
+    Configure where and how your pipeline executes — local, remote, or on a cluster.
+  </Card>
+  <Card title="Run pipelines on Apache Beam" icon="bolt" href="/pipelines/beam">
+    Scale out to Spark, Flink, or Google Dataflow using the Beam integration.
+  </Card>
+</CardGroup>

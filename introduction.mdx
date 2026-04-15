@@ -1,0 +1,86 @@
+---
+title: "What is Apache Hop? Open-source ETL and orchestration"
+description: "Learn what Apache Hop is, how its kernel-plus-plugin architecture works, which runtimes it supports, and what data engineering problems it solves."
+---
+
+Apache Hop (short for **H**op **O**rchestration **P**latform) is an open-source data orchestration and data engineering platform built around a single principle: you should focus on the problem you're solving, not the technology required to solve it. Simple tasks should be easy. Complex tasks must be possible.
+
+## Visual design and metadata
+
+Hop lets data professionals work **visually**. Instead of writing procedural code, you describe how data should move and transform using a graphical canvas. Visual design shifts your attention from *how* a task is executed to *what* outcome you want, making Hop developers more productive than equivalent code-first approaches.
+
+Everything in Hop — database connections, run configurations, pipelines, workflows, server definitions — is expressed as **metadata**. Metadata is persisted as JSON, version-controlled like any source file, and shared across your team through a project's base folder. Metadata is not a secondary concern in Hop; it is the foundation every other concept builds on.
+
+## Architecture
+
+Hop's design philosophy favors a small, stable core with everything else delivered as plugins.
+
+<CardGroup cols={2}>
+  <Card title="Lightweight kernel" icon="cpu">
+    The Hop engine is intentionally minimal. It handles execution lifecycle, logging, and plugin orchestration — nothing more.
+  </Card>
+  <Card title="~400 bundled plugins" icon="puzzle">
+    The default distribution ships with roughly 400 plugins covering transforms, actions, database drivers, VFS connectors, and runtime engines. Add or remove plugins to match your exact needs.
+  </Card>
+  <Card title="Metadata-driven" icon="database">
+    All configuration — from connection strings to run configurations — is stored as JSON metadata. Swap environments without changing a single pipeline.
+  </Card>
+  <Card title="Runs anywhere" icon="globe">
+    Hop runs on bare metal, virtual machines, containers, and Kubernetes. It supports IoT-scale workloads and petabyte-scale batch jobs using the same design model.
+  </Card>
+</CardGroup>
+
+## Flexible runtimes
+
+Developers create **pipelines** and **workflows** in **Hop GUI**, a visual development environment. Once built, those artifacts can be executed on multiple engines without modification.
+
+| Runtime | Execution mode |
+|---|---|
+| Native Hop engine (local) | Batch, streaming |
+| Native Hop engine (remote via Hop Server) | Batch, streaming |
+| Apache Spark (via Apache Beam) | Batch, streaming |
+| Apache Flink (via Apache Beam) | Batch, streaming |
+| Google Dataflow (via Apache Beam) | Batch, streaming |
+
+<Tip>
+  You select the runtime through a **run configuration** — a metadata object attached to a pipeline or workflow at execution time. The same pipeline file runs on the local engine in development and on Spark in production without any code changes.
+</Tip>
+
+## Use cases
+
+Hop is a general-purpose data platform. Common production use cases drawn from the project documentation include:
+
+<AccordionGroup>
+  <Accordion title="Large-scale data loading">
+    Load large datasets into databases by taking advantage of cloud, clustered, and massively parallel processing environments through the Apache Beam runtime configurations.
+  </Accordion>
+  <Accordion title="Data warehouse population">
+    Built-in support for Slowly Changing Dimensions (SCD), Change Data Capture (CDC), and surrogate key creation makes Hop a natural fit for traditional data warehouse workloads.
+  </Accordion>
+  <Accordion title="Heterogeneous integration">
+    Connect relational databases, flat files, and NoSQL stores — including Neo4j, MongoDB, and Cassandra — in a single pipeline without writing connector glue code.
+  </Accordion>
+  <Accordion title="Data migration">
+    Migrate data between different databases and applications while applying transformations, validations, and enrichment in transit.
+  </Accordion>
+  <Accordion title="Data profiling and cleansing">
+    Profile data quality at the source and apply cleansing rules before data reaches downstream consumers or analytical systems.
+  </Accordion>
+</AccordionGroup>
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Core concepts" icon="book-open" href="/concepts">
+    Learn the vocabulary: pipelines, transforms, hops, workflows, actions, projects, and environments.
+  </Card>
+  <Card title="Installation" icon="download" href="/installation">
+    Install Java, download Hop, and launch Hop GUI in under five minutes.
+  </Card>
+  <Card title="Pipelines" icon="arrow-right-left" href="/pipelines/overview">
+    Build your first data pipeline with transforms connected by hops.
+  </Card>
+  <Card title="Workflows" icon="list-ordered" href="/workflows/overview">
+    Orchestrate pipelines and external processes with sequential workflow actions.
+  </Card>
+</CardGroup>

@@ -1,0 +1,154 @@
+---
+title: "Apache Hop projects: organizing pipelines and metadata"
+description: "Learn how Apache Hop projects group your pipelines, workflows, and metadata into version-controllable units that support parallel development across teams."
+---
+
+A **project** in Apache Hop is the complete collection of files that make up a data orchestration solution — pipelines, workflows, metadata, reference files, and documentation. Projects give every developer a self-contained, version-controllable workspace and make it straightforward to run several unrelated projects side-by-side on the same Hop installation.
+
+## What is a project?
+
+Most data engineering teams work on multiple initiatives simultaneously. While one project matures through user acceptance testing, active development on the next project has already started. Apache Hop models this reality directly: each project is an isolated unit with its own metadata, variables, and configuration.
+
+Everything that belongs to a project lives under a single **home folder**. Because the home folder is self-contained, you can check it into Git (or any VCS) and reproduce the exact same project on a different machine or in a CI/CD pipeline.
+
+<CardGroup cols={2}>
+  <Card title="Pipelines and workflows" icon="diagram-project">
+    The executable logic of your solution — stored as `.hpl` and `.hwf` files inside the project home folder.
+  </Card>
+  <Card title="Metadata" icon="database">
+    Reusable objects such as database connections, run configurations, and logging definitions stored as JSON under `metadata/`.
+  </Card>
+  <Card title="Datasets and unit tests" icon="flask">
+    Static golden-data files and unit test definitions used to validate pipeline behavior without a live system.
+  </Card>
+  <Card title="Variables" icon="brackets-curly">
+    Project-scoped variables for paths and other settings that are stable across environments.
+  </Card>
+</CardGroup>
+
+<Tip>
+  Project variables should only hold values that are stable across all deployment environments — for example, a relative input folder path. Connection parameters like hostnames, ports, and credentials that differ between development and production belong in **environment** configuration, not in the project.
+</Tip>
+
+## Project folder structure
+
+After creating a project, the home folder follows a predictable layout:
+
+```bash
+my-project/
+├── metadata/
+│   ├── pipeline-run-configuration/
+│   │   └── local.json
+│   ├── rdbms/
+│   │   └── crm.json
+│   └── workflow-run-configuration/
+│       └── local.json
+├── pipelines/
+├── workflows/
+├── datasets/
+└── project-config.json
+```
+
+The `project-config.json` file contains the project's own settings — metadata base folder, unit test path, dataset folder, and project-level variables:
+
+```json
+{
+  "metadataBaseFolder": "${PROJECT_HOME}/metadata",
+  "unitTestsBasePath": "${PROJECT_HOME}",
+  "dataSetsCsvFolder": "${PROJECT_HOME}/datasets",
+  "enforcingExecutionInHome": true,
+  "parentProjectName": "default",
+  "config": {
+    "variables": []
+  }
+}
+```
+
+## Global project configuration
+
+All projects registered in a Hop installation are listed in the central `hop-config.json` file. By default this file lives in the `config/` folder of your Hop distribution. Set the `HOP_CONFIG_FOLDER` operating system variable to point to a folder outside the Hop installation so that your project list survives upgrades.
+
+```json
+{
+  "projectsConfig": {
+    "enabled": true,
+    "projectMandatory": true,
+    "environmentMandatory": false,
+    "defaultProject": "default",
+    "standardParentProject": "default",
+    "projectConfigurations": [
+      {
+        "projectName": "default",
+        "projectHome": "config/projects/default",
+        "configFilename": "project-config.json"
+      },
+      {
+        "projectName": "samples",
+        "projectHome": "config/projects/samples",
+        "configFilename": "project-config.json"
+      }
+    ]
+  }
+}
+```
+
+<Tip>
+  Setting `HOP_CONFIG_FOLDER` to a path outside your Hop installation means your project list is preserved when you upgrade to a newer Hop version or switch between Hop distributions.
+</Tip>
+
+## Creating a project in Hop GUI
+
+<Steps>
+  <Step title="Open the Projects toolbar">
+    In the Hop GUI main toolbar, locate the project selector. Click the **Add a new project** (plus) button next to the project dropdown.
+  </Step>
+  <Step title="Set the project name and home folder">
+    Enter a unique **Name** for the project and choose the **Home folder** — the root directory on disk where all project files will live. Both fields support variable substitution.
+  </Step>
+  <Step title="Configure the metadata and dataset folders">
+    The defaults (`${PROJECT_HOME}/metadata` and `${PROJECT_HOME}/datasets`) are suitable for most projects. Override them only when your organization stores metadata in a shared location.
+  </Step>
+  <Step title="Choose a parent project (optional)">
+    To inherit metadata objects and variables from another project, select it in **Parent project to inherit from**. The built-in `default` project is the standard parent for new projects.
+  </Step>
+  <Step title="Add project variables (optional)">
+    In the **Project variables to set** table, add any variable names, values, and descriptions that should be defined at the project scope — for example, `INPUT_FOLDER` or `ARCHIVE_FOLDER`.
+  </Step>
+  <Step title="Save and switch">
+    Click **OK**. Hop GUI switches to the new project and asks if you want to create an environment for it. An environment is where deployment-specific configuration (hostnames, credentials) is stored.
+  </Step>
+</Steps>
+
+## Project properties reference
+
+| Property | Description | Default |
+|---|---|---|
+| Name | Unique project identifier | — |
+| Home folder | Root directory for all project files | — |
+| Configuration file | Relative path to `project-config.json` | `project-config.json` |
+| Parent project | Project to inherit metadata and variables from | `default` |
+| Metadata base folder | Where metadata JSON files are stored | `${PROJECT_HOME}/metadata` |
+| Unit test base path | Base path for pipeline unit tests | `${PROJECT_HOME}` |
+| Data sets CSV folder | Where dataset CSV files are stored | `${PROJECT_HOME}/datasets` |
+| Enforce execution in project home | Error when running files outside the project home tree | enabled |
+| Project variables | List of project-scoped name/value pairs | — |
+
+## Parent projects and inheritance
+
+Projects can inherit metadata objects and variables from a **parent project**. When Hop resolves a metadata object — for example, a database connection named `CRM` — it searches the active project first, then walks up the parent chain until the object is found.
+
+This lets you define shared infrastructure metadata (common connections, standard run configurations) once in a parent project and reference it from all child projects without duplication.
+
+<Note>
+  The built-in `default` project acts as the standard parent. The `standardParentProject` field in `hop-config.json` controls which project is offered as the default parent when creating a new project.
+</Note>
+
+## Editing and deleting projects
+
+To edit an existing project, select it in the project dropdown and click the **Edit the selected project** (pencil) button. The same dialog that was used to create the project reopens with all current values pre-filled.
+
+To remove a project registration from Hop (the files on disk are not deleted), select it and click the **Delete the selected project** (trash) button.
+
+<Warning>
+  Deleting a project from Hop GUI only removes its registration from `hop-config.json`. The project files on disk are left untouched. Any environments associated with the project should be deleted first to keep `hop-config.json` consistent.
+</Warning>

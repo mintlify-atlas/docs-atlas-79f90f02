@@ -1,0 +1,156 @@
+---
+title: "Core Apache Hop concepts: pipelines, workflows, metadata"
+description: "Understand pipelines, transforms, hops, workflows, actions, metadata, projects, environments, run configurations, and how they fit together."
+---
+
+Before building anything in Hop, it pays to spend a few minutes with the terminology. Hop has a compact vocabulary — roughly a dozen terms — and every feature you encounter maps to one of them. Understanding these concepts up front prevents confusion and makes the rest of the documentation click into place.
+
+## Metadata: the foundation of everything
+
+**Metadata is the most important concept in all of Hop.** Every item described on this page is defined as metadata. All interactions between Hop and the rest of your data architecture happen through metadata. Metadata is persisted as JSON files stored in a project's base folder, which means it can be version-controlled, diffed, and reviewed just like source code.
+
+<Info>
+  When you create a database connection, a run configuration, or a pipeline, you are creating a metadata object. Hop never hard-codes configuration into executable artifacts.
+</Info>
+
+## Pipelines and their building blocks
+
+<AccordionGroup>
+  <Accordion title="Pipeline">
+    A pipeline is the primary data-processing artifact in Hop. It is a collection of **transforms** connected by **hops**. Pipelines read, modify, enrich, clean, and write data. All transforms inside a pipeline run **in parallel** — there is no sequential stepping through transforms one at a time.
+
+    Pipelines are orchestrated by other pipelines or by workflows. They are stored as `.hpl` files.
+  </Accordion>
+
+  <Accordion title="Transform">
+    A transform is a single unit of work inside a pipeline. Typical transform operations include reading data from files or databases, performing lookups or joins, enriching or cleansing data, and writing results to a target system.
+
+    Because all transforms run in parallel, each transform processes rows as they arrive from upstream transforms via hops. Hop ships with hundreds of built-in transforms, and the plugin system lets you add custom transforms.
+  </Accordion>
+
+  <Accordion title="Hop (connection)">
+    A hop is the directed connection between two transforms in a pipeline, or between two actions in a workflow. The word "Hop" is used both as the platform name and as this specific concept — context makes clear which meaning applies.
+
+    - **In pipelines:** a hop passes batches of data rows from one transform to the next. Data flows continuously as rows become available.
+    - **In workflows:** a hop routes execution based on the exit status (`true` or `false`) of the preceding action.
+  </Accordion>
+</AccordionGroup>
+
+## Workflows and their building blocks
+
+<AccordionGroup>
+  <Accordion title="Workflow">
+    A workflow is a sequence of operations that run **sequentially by default** (parallel execution is a configuration option). Workflows do not operate on data directly; they perform orchestration tasks such as retrieving and archiving files, sending notification emails, handling errors, and calling pipelines or other workflows.
+
+    Workflows are stored as `.hwf` files.
+  </Accordion>
+
+  <Accordion title="Action">
+    An action is one operation performed inside a workflow. Actions execute one after another, and each action returns a `true` or `false` exit code. Subsequent hops in the workflow can branch based on this exit code, or ignore it entirely.
+
+    Typical actions include running a pipeline, executing a shell script, moving files, sending an email, or waiting for a file to appear.
+  </Accordion>
+</AccordionGroup>
+
+## How pipelines and workflows relate
+
+The diagram below shows the conceptual relationship between Hop's two execution artifacts:
+
+```
+Workflow
+  └── Action: run Pipeline A     ← orchestrates
+  └── Action: run Pipeline B     ← orchestrates
+  └── Action: send email
+
+Pipeline A
+  └── Transform: read CSV  →hop→  Transform: filter rows  →hop→  Transform: write DB
+```
+
+Workflows control the order and conditions under which pipelines run. Pipelines do the actual data work. The two complement each other; neither replaces the other.
+
+## Projects and environments
+
+<AccordionGroup>
+  <Accordion title="Project">
+    A project is a logical grouping of Hop code and configuration: variables, metadata objects, and the workflows and pipelines that implement your solution. Projects can inherit metadata from parent projects, enabling shared configurations across teams or products.
+
+    **Example:** a `Sales` project contains a `customers` database connection and a set of workflows and pipelines that populate a sales data mart.
+
+    Projects are the unit of organization for version control. Everything inside a project lives in a single directory tree that you commit to a Git repository.
+  </Accordion>
+
+  <Accordion title="Environment">
+    An environment is an instance of a project that holds the **actual runtime values** for a specific lifecycle stage. While the project defines that a `customers` database connection exists, the environment defines *which* host, username, and password to use when connecting.
+
+    **Example:** the `dev` environment for the `Sales` project reads from `10.0.0.1`; the `prd` environment reads from `10.0.0.50`. The pipelines and workflows themselves never change between environments — only the environment configuration does.
+
+    Typical environments are `dev`, `uat`, and `prd`. You switch the active environment in Hop GUI or via the command line, and all variable references in your pipelines resolve to the correct values automatically.
+  </Accordion>
+</AccordionGroup>
+
+## Run configurations
+
+A run configuration is a metadata object that tells Hop **which engine** to use when executing a pipeline or workflow, and with which settings. Run configurations are defined once and reused across many pipelines.
+
+<CardGroup cols={2}>
+  <Card title="Local run configuration" icon="laptop">
+    Executes the pipeline or workflow on the native Hop engine in the current JVM process. Default for development.
+  </Card>
+  <Card title="Remote run configuration" icon="server">
+    Sends execution to a remote Hop Server instance. Useful for offloading heavy jobs from a developer workstation.
+  </Card>
+  <Card title="Spark run configuration" icon="zap">
+    Executes the pipeline on an Apache Spark cluster via the Apache Beam runtime. Enables large-scale parallel batch or streaming processing.
+  </Card>
+  <Card title="Dataflow run configuration" icon="cloud">
+    Executes the pipeline on Google Cloud Dataflow via Apache Beam. No cluster management required.
+  </Card>
+</CardGroup>
+
+<Note>
+  Run configurations are environment-aware. You can define one run configuration per environment that points at the correct cluster or server for that lifecycle stage.
+</Note>
+
+## Variables and parameters
+
+Variables let you avoid hard-coding values like hostnames, file paths, and credentials inside your pipelines and workflows. Hop resolves variables at runtime by looking them up in a defined hierarchy.
+
+**Variable hierarchy (lowest to highest precedence):**
+
+1. System properties (JVM level)
+2. Environment configuration
+3. Run configuration
+4. Pipeline or workflow parameters
+5. Values set by `Set Variables` transforms or actions at runtime
+
+You reference a variable anywhere in the Hop UI using the `${VARIABLE_NAME}` syntax. Input fields that accept variables show a `$` indicator on the right side.
+
+**Parameters** are a special kind of variable scoped to a single pipeline or workflow. They behave like function arguments: you declare them in the pipeline or workflow properties, give them a default value and description, and pass concrete values in when calling from a parent workflow or pipeline executor.
+
+## Concept relationships at a glance
+
+| Concept | Contains / uses | Runs on |
+|---|---|---|
+| Project | Pipelines, workflows, metadata | — |
+| Environment | Project variable values | — |
+| Pipeline | Transforms connected by hops | Run configuration |
+| Workflow | Actions connected by hops | Run configuration |
+| Run configuration | Engine settings | Engine (local, Spark, Flink, Dataflow) |
+| Metadata | Connection definitions, server definitions, run configs | — |
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Install Apache Hop" icon="download" href="/installation">
+    Set up your Java runtime, download Hop, and launch Hop GUI.
+  </Card>
+  <Card title="Pipelines in depth" icon="arrow-right-left" href="/pipelines/overview">
+    Build pipelines with transforms and explore the available transform library.
+  </Card>
+  <Card title="Workflows in depth" icon="list-ordered" href="/workflows/overview">
+    Orchestrate your pipelines with sequential and conditional workflows.
+  </Card>
+  <Card title="Projects and environments" icon="folder" href="/projects/overview">
+    Organize your code and manage lifecycle-specific configuration.
+  </Card>
+</CardGroup>

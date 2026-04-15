@@ -1,0 +1,197 @@
+---
+title: "Managing dev, UAT, and production environments in Hop"
+description: "Configure dev, UAT, and production deployments independently by attaching environment-specific variable files to a project without changing pipeline code."
+---
+
+An **environment** in Apache Hop is a named set of configuration files attached to a project. While the project holds your pipelines, workflows, and metadata definitions, the environment supplies the runtime values — hostnames, credentials, file paths — that make those definitions work in a specific deployment context. Separating configuration from code means you can promote the exact same pipeline artifact from a developer laptop to a production cluster by switching environments rather than editing files.
+
+## What is an environment?
+
+The full term is *Project Lifecycle Environment*. It describes which phase a project is in as it moves through its deployment lifecycle:
+
+- **Development** — a local or shared dev instance, fast iteration
+- **Testing** — integration or functional test infrastructure
+- **Acceptance** (UAT) — pre-production validation with production-like data
+- **Production** — live systems
+- **Continuous integration** — automated build and test pipeline
+- **Common build** — shared baseline configuration
+
+Each environment is defined by:
+
+1. A **name** that uniquely identifies it within the Hop installation
+2. The **project** it belongs to
+3. A **purpose** label drawn from the lifecycle phases above
+4. One or more **configuration files** that supply variable values for that environment
+
+<Note>
+  Environments are registered in `hop-config.json` under the `environmentConfig` section. Store the configuration files themselves **outside** the project folder — preferably in a separate version control repository — so that secrets and infrastructure details are never committed alongside pipeline code.
+</Note>
+
+## How environments relate to projects
+
+The relationship is one-to-many: a single project can have multiple environments (one per lifecycle phase, or more). The project carries the *what* — pipeline logic, metadata object structure — while each environment carries the *where and how* — the concrete values injected at runtime.
+
+A typical setup for two projects looks like:
+
+```json
+{
+  "environmentConfig": {
+    "enabled": true,
+    "openingLastEnvironmentAtStartup": true,
+    "environmentConfigFilename": "environment.json",
+    "environmentFolders": {
+      "Project 1 - DEV": "/projects/one/dev/",
+      "Project 1 - UAT": "/projects/one/uat/",
+      "Project 1 - PRD": "/projects/one/prd/",
+      "Project 2 - DEV": "/projects/two/dev/",
+      "Project 2 - UAT": "/projects/two/uat/",
+      "Project 2 - PRD": "/projects/two/prd/"
+    }
+  }
+}
+```
+
+## Dev / UAT / Production lifecycle pattern
+
+The canonical pattern is to define metadata objects — database connections, server definitions — in the project using **variables** for every infrastructure parameter, and then supply the concrete values for those variables in each environment's configuration file.
+
+**Example: a `CRM` database connection**
+
+In the project metadata (stored in `metadata/rdbms/crm.json`), the connection is defined with variable placeholders:
+
+| Field | Project-level value |
+|---|---|
+| Hostname | `${CRM_HOST}` |
+| Database name | `${CRM_DBNAME}` |
+| Port | `${CRM_PORT}` |
+| Username | `${CRM_USER}` |
+| Password | `${CRM_PASSWORD}` |
+
+Each environment's configuration file then supplies the actual values:
+
+<Tabs>
+  <Tab title="Development">
+    ```json
+    {
+      "variables": [
+        { "name": "CRM_HOST",     "value": "localhost" },
+        { "name": "CRM_DBNAME",   "value": "crm_dev" },
+        { "name": "CRM_PORT",     "value": "5432" },
+        { "name": "CRM_USER",     "value": "dev_user" },
+        { "name": "CRM_PASSWORD", "value": "dev_secret" }
+      ]
+    }
+    ```
+  </Tab>
+  <Tab title="UAT">
+    ```json
+    {
+      "variables": [
+        { "name": "CRM_HOST",     "value": "uat-db.internal" },
+        { "name": "CRM_DBNAME",   "value": "crm_uat" },
+        { "name": "CRM_PORT",     "value": "5432" },
+        { "name": "CRM_USER",     "value": "uat_user" },
+        { "name": "CRM_PASSWORD", "value": "uat_secret" }
+      ]
+    }
+    ```
+  </Tab>
+  <Tab title="Production">
+    ```json
+    {
+      "variables": [
+        { "name": "CRM_HOST",     "value": "crm-prod.corp.example" },
+        { "name": "CRM_DBNAME",   "value": "crm" },
+        { "name": "CRM_PORT",     "value": "5432" },
+        { "name": "CRM_USER",     "value": "prod_user" },
+        { "name": "CRM_PASSWORD", "value": "prod_secret" }
+      ]
+    }
+    ```
+  </Tab>
+</Tabs>
+
+The pipeline code never changes between environments; only the active environment configuration file changes.
+
+## Variable hierarchy and override order
+
+Variables in Apache Hop are resolved in a strict hierarchy. Understanding where environment variables sit in that order explains why they are the right place for infrastructure configuration:
+
+| Level | Scope |
+|---|---|
+| System properties | Entire JVM — highest precedence |
+| Environment | Active environment configuration files |
+| Run configurations | Pipeline and workflow run configurations |
+| Pipeline / workflow | Parameters declared inside the pipeline or workflow |
+| Metadata objects | Resolved at the point of use |
+
+Environment variables override project-level variables with the same name. This is intentional: a project variable sets a sensible default, and the environment file overrides it with the deployment-specific value.
+
+<Tip>
+  Use **project variables** for stable, non-sensitive values like relative folder paths (`INPUT_FOLDER`, `ARCHIVE_FOLDER`). Use **environment variables** for anything that differs between deployments — connection parameters, external service URLs, feature flags.
+</Tip>
+
+## Creating an environment in Hop GUI
+
+<Steps>
+  <Step title="Open the environment toolbar">
+    After creating or selecting a project, click the **Add a new environment** (plus) button next to the environment dropdown in the main toolbar.
+  </Step>
+  <Step title="Name the environment and select the purpose">
+    Enter a descriptive **Name** (for example, `My Project - DEV`) and choose a **Purpose** from the predefined list: Development, Testing, Acceptance, Production, or Continuous integration. You can also type a custom purpose.
+  </Step>
+  <Step title="Confirm the project association">
+    The **Project** field defaults to the currently active project. Change it if you are creating an environment for a different project.
+  </Step>
+  <Step title="Add configuration files">
+    Click the add button in the **Configuration files** table and point to the `environment.json` file (or files) that contain the variable key-value pairs for this environment. Hop reads all listed files, merging their variables in order.
+  </Step>
+  <Step title="Edit variable values">
+    Select a configuration file in the table and click the edit button to open the variable editor. Add each variable name and its environment-specific value. Variables defined here are injected at runtime whenever this environment is active.
+  </Step>
+  <Step title="Save and activate">
+    Click **OK**. Hop GUI switches to the new environment automatically. The environment is now the active configuration for all pipelines and workflows run under this project.
+  </Step>
+</Steps>
+
+## Environment properties reference
+
+| Property | Description |
+|---|---|
+| Name | Unique name for this environment in the Hop installation |
+| Purpose | Lifecycle phase label (Development, Testing, Acceptance, Production, CI, …) |
+| Project | The project this environment belongs to |
+| Configuration files | One or more JSON files supplying variable values |
+
+## Switching between projects and environments
+
+Use the project dropdown and environment dropdown in the Hop GUI main toolbar to switch the active context at any time.
+
+When you switch to a different project, the environment dropdown updates to show only the environments registered for that project. Previously opened files are restored along with their zoom levels and other UI state.
+
+When you switch environments within the same project, the variable values injected at runtime change immediately. No pipeline or workflow files are modified.
+
+<Info>
+  Hop GUI remembers the last active project and environment. The `openingLastEnvironmentAtStartup` flag in `hop-config.json` controls whether the previously active environment is restored when Hop GUI starts.
+</Info>
+
+## Managing environments from the command line
+
+All environment operations available in Hop GUI are also available through the `hop-conf` command-line tool, which is useful for scripted or CI/CD setup:
+
+```bash
+# Create a new environment
+hop-conf.sh --environment-create --environment MyProject-DEV \
+  --environment-project MyProject \
+  --environment-purpose Development
+
+# Add a variable to an environment
+hop-conf.sh -e MyProject-DEV -em -ev CRM_HOST=localhost
+
+# List all environments
+hop-conf.sh --environments-list
+```
+
+<Warning>
+  Never store plaintext passwords in environment configuration files that are committed to version control. Use the `Variable Resolver` metadata type to pull sensitive values from a key store, vault, or secrets manager at runtime.
+</Warning>

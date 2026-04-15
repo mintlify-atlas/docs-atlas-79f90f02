@@ -1,0 +1,304 @@
+---
+title: "Deploy Apache Hop with Docker, Helm, and Kubernetes"
+description: "Deploy Apache Hop as hop-server, hop-web, or a short-lived hop-run container, and scale with Helm charts for Kubernetes production environments."
+---
+
+Apache Hop ships official Docker images for every release, published to [Docker Hub](https://hub.docker.com/r/apache/hop). The same image (`apache/hop`) supports three distinct runtime modes: a **long-lived Hop Server** that accepts remote pipeline and workflow executions, a **short-lived hop-run container** that executes a single pipeline or workflow and exits, and a separate **Hop Web image** (`apache/hop-web`) that serves the full Hop GUI in a browser over Tomcat. A Helm chart is also available for Kubernetes deployments.
+
+The container's behaviour is controlled entirely through environment variables — no configuration files need to be baked into the image.
+
+## Environment variables
+
+These environment variables are supported by the `apache/hop` image:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `HOP_FILE_PATH` | _(empty)_ | Path to the pipeline or workflow to execute. When set the container runs hop-run and exits. When empty the container starts hop-server. |
+| `HOP_RUN_CONFIG` | _(empty)_ | Run configuration name, required when `HOP_FILE_PATH` is set. |
+| `HOP_PROJECT_NAME` | `project1` | Name of the project to create inside the container. |
+| `HOP_PROJECT_FOLDER` | _(empty)_ | Path to the project home directory, typically a mounted volume. |
+| `HOP_PROJECT_CONFIG_FILE_NAME` | `project-config.json` | Project configuration file name. |
+| `HOP_ENVIRONMENT_NAME` | `environment1` | Name of the environment to create. |
+| `HOP_ENVIRONMENT_CONFIG_FILE_NAME_PATHS` | _(empty)_ | Comma-separated paths to environment configuration files. |
+| `HOP_RUN_PARAMETERS` | _(empty)_ | Comma-separated `PARAM=VALUE` pairs passed to hop-run. |
+| `HOP_START_ACTION` | _(empty)_ | Start action name for workflow executions. |
+| `HOP_RUN_METADATA_EXPORT` | _(empty)_ | Path to a JSON metadata export file. |
+| `HOP_LOG_LEVEL` | `Basic` | Log level: `NOTHING`, `ERROR`, `MINIMAL`, `BASIC`, `DETAILED`, `DEBUG`, `ROWLEVEL`. |
+| `HOP_LOG_PATH` | `/opt/hop/hop.err.log` | Path to the log file inside the container. |
+| `HOP_OPTIONS` | `-XX:+AggressiveHeap` | JVM options. The default tells the JVM to use all memory allocated to the container. |
+| `HOP_SERVER_USER` | `cluster` | Hop Server username. |
+| `HOP_SERVER_PASSWORD` | `cluster` | Hop Server password. |
+| `HOP_SERVER_HOSTNAME` | `0.0.0.0` | Bind address for Hop Server. |
+| `HOP_SERVER_PORT` | `8080` | HTTP port for Hop Server. |
+| `HOP_SERVER_SHUTDOWNPORT` | `8079` | Shutdown listener port for Hop Server. |
+| `HOP_SERVER_AUTH` | `true` | Enable authentication on Hop Server. |
+| `HOP_SERVER_METADATA_FOLDER` | _(empty)_ | Metadata folder path included in the server XML. |
+| `HOP_SERVER_KEYSTORE` | _(empty)_ | Path to the Java keystore for HTTPS. |
+| `HOP_SERVER_KEYSTORE_PASSWORD` | _(empty)_ | Keystore password. |
+| `HOP_SERVER_KEY_PASSWORD` | _(empty)_ | Key password (if different from keystore password). |
+| `HOP_CUSTOM_ENTRYPOINT_EXTENSION_SHELL_FILE_PATH` | _(empty)_ | Path to a custom shell script sourced before execution — useful for fetching files from S3 or Git. |
+| `HOP_SYSTEM_PROPERTIES` | _(empty)_ | Comma-separated `KEY=VALUE` JVM system properties. |
+| `HOP_SHARED_JDBC_FOLDERS` | _(empty)_ | Path(s) to folders with shared JDBC driver JARs. |
+
+<Note>
+When `HOP_FILE_PATH` is **empty** the container starts `hop-server`. When `HOP_FILE_PATH` is set the container runs `hop-run` against that file, then exits. This single image therefore covers both long-lived server and short-lived job container use cases.
+</Note>
+
+## Deployment scenarios
+
+<Tabs>
+  <Tab title="Hop Web">
+    **Hop Web** (`apache/hop-web`) runs the full Hop GUI as a browser application served by Apache Tomcat on port `8080`. It is ideal for teams who want a shared, always-on design environment without installing Hop locally.
+
+    ### Quick start
+
+    ```bash
+    docker pull apache/hop-web
+    docker run -p 8080:8080 apache/hop-web:latest
+    ```
+
+    Open `http://localhost:8080/ui` in your browser.
+
+    ### With a project and environment
+
+    Mount your project directory and environment configuration, then pass the corresponding environment variables:
+
+    ```bash
+    docker run -it --rm \
+      --env HOP_PROJECT_FOLDER=/project \
+      --env HOP_PROJECT_NAME=my-project \
+      --env HOP_ENVIRONMENT_NAME=my-project-dev \
+      --env HOP_ENVIRONMENT_CONFIG_FILE_NAME_PATHS=/config/dev.json \
+      --name hop-web \
+      -p 8080:8080 \
+      -v /local/path/to/project:/project \
+      -v /local/path/to/env:/config \
+      apache/hop-web:latest
+    ```
+
+    ### With Basic authentication
+
+    Create a `tomcat-users.xml` and a `web.xml` with `<security-constraint>` elements, then mount the folder containing both files to `/config` inside the container:
+
+    ```bash
+    docker run -it --rm \
+      -p 8080:8080 \
+      -v /local/config:/config \
+      apache/hop-web:latest
+    ```
+
+    The image copies `tomcat-users.xml` to `conf/` and `web.xml` to `webapps/ROOT/WEB-INF/` automatically before Tomcat starts.
+  </Tab>
+
+  <Tab title="Hop Server">
+    **Hop Server** (`apache/hop`) starts when `HOP_FILE_PATH` is not set. It is a long-lived container that accepts remote pipeline and workflow executions via REST API and remote run configurations.
+
+    ### Minimal server
+
+    ```bash
+    docker run -d \
+      -p 8080:8080 \
+      -p 8079:8079 \
+      -e HOP_SERVER_PORT=8080 \
+      -e HOP_SERVER_SHUTDOWNPORT=8079 \
+      -e HOP_SERVER_USER=hopuser \
+      -e HOP_SERVER_PASSWORD=s3cr3t \
+      apache/hop:latest
+    ```
+
+    Hop Server will be available at `http://localhost:8080/` (username: `hopuser`, password: `s3cr3t`).
+
+    ### Server with a project
+
+    Mount a volume containing project files and register the project inside the container:
+
+    ```bash
+    docker run -d \
+      -p 8080:8080 \
+      -p 8079:8079 \
+      -e HOP_SERVER_USER=hopuser \
+      -e HOP_SERVER_PASSWORD=s3cr3t \
+      -e HOP_PROJECT_NAME=data-platform \
+      -e HOP_PROJECT_FOLDER=/files/data-platform \
+      -v /local/projects:/files \
+      apache/hop:latest
+    ```
+
+    ### Server with HTTPS
+
+    ```bash
+    docker run -d \
+      -p 8443:8080 \
+      -p 8079:8079 \
+      -e HOP_SERVER_USER=hopuser \
+      -e HOP_SERVER_PASSWORD=s3cr3t \
+      -e HOP_SERVER_KEYSTORE=/files/keystore \
+      -e HOP_SERVER_KEYSTORE_PASSWORD=keystorePass \
+      -v /local/ssl:/files \
+      apache/hop:latest
+    ```
+  </Tab>
+
+  <Tab title="hop-run (short-lived)">
+    Set `HOP_FILE_PATH` to make the container execute a single pipeline or workflow with `hop-run` and exit. This pattern is ideal for Kubernetes Jobs, scheduled tasks, and CI/CD pipeline steps.
+
+    ### Run a pipeline
+
+    ```bash
+    docker run --rm \
+      -e HOP_FILE_PATH=/files/pipelines/daily-load.hpl \
+      -e HOP_RUN_CONFIG=local \
+      -e HOP_PROJECT_NAME=data-platform \
+      -e HOP_PROJECT_FOLDER=/files/data-platform \
+      -e HOP_LOG_LEVEL=Basic \
+      -v /local/projects:/files \
+      apache/hop:latest
+    ```
+
+    ### Run a workflow with parameters
+
+    ```bash
+    docker run --rm \
+      -e HOP_FILE_PATH=/files/workflows/etl-orchestrator.hwf \
+      -e HOP_RUN_CONFIG=local \
+      -e HOP_PROJECT_NAME=data-platform \
+      -e HOP_PROJECT_FOLDER=/files/data-platform \
+      -e HOP_RUN_PARAMETERS=RUN_DATE=2024-01-15,BATCH_SIZE=5000 \
+      -v /local/projects:/files \
+      apache/hop:latest
+    ```
+
+    ### Run with a metadata export
+
+    When the pipeline metadata (database connections, run configurations) is bundled as a JSON export file:
+
+    ```bash
+    docker run --rm \
+      -e HOP_FILE_PATH=/files/pipelines/load.hpl \
+      -e HOP_RUN_CONFIG=local \
+      -e HOP_RUN_METADATA_EXPORT=/files/metadata/export.json \
+      -v /local/data:/files \
+      apache/hop:latest
+    ```
+
+    ### Custom entrypoint extension
+
+    To fetch project files from S3, Git, or another remote source before execution, provide a shell script path:
+
+    ```bash
+    docker run --rm \
+      -e HOP_CUSTOM_ENTRYPOINT_EXTENSION_SHELL_FILE_PATH=/scripts/fetch-from-s3.sh \
+      -e HOP_FILE_PATH=/files/pipelines/load.hpl \
+      -e HOP_RUN_CONFIG=local \
+      -v /local/scripts:/scripts \
+      -v /local/files:/files \
+      apache/hop:latest
+    ```
+  </Tab>
+</Tabs>
+
+## Volumes
+
+The image exposes a `/files` volume as the standard mount point for project files, pipelines, workflows, and configuration. Use this volume to inject runtime assets without rebuilding the image:
+
+```bash
+-v /local/project/files:/files
+```
+
+The Hop installation itself lives at `/opt/hop` inside the container. Hop runs as the unprivileged `hop` user (UID/GID `501` by default, configurable via build args `HOP_UID` and `HOP_GID`).
+
+## Kubernetes with Helm
+
+Apache Hop ships a Helm chart (located in the `helm/hop/` directory of the source repository) that supports deploying both `hop-server` and `hop-web` as long-lived Kubernetes services.
+
+### Prerequisites
+
+Create a Kubernetes secret to hold the Hop Server password before installing the chart:
+
+```bash
+kubectl create secret generic <release-name>-server \
+  --from-literal=pass=<admin-password>
+```
+
+### Install
+
+```bash
+helm install <release-name> ./helm/hop
+```
+
+The release name must match the secret name prefix used above.
+
+### Key values
+
+Configure the deployment via `values.yaml` or `--set` flags:
+
+<AccordionGroup>
+  <Accordion title="Hop Server values (server.*)">
+    | Key | Required | Description |
+    |-----|----------|-------------|
+    | `server.enabled` | Yes | Deploy the Hop Server component |
+    | `server.replicaCount` | Yes | Number of pod replicas |
+    | `server.image.name` | Yes | Image name (default: `docker.io/apache/hop`) |
+    | `server.image.tag` | Yes | Image tag / release version |
+    | `server.image.env` | No | Extra environment variables (e.g. `HOP_SERVER_METADATA_FOLDER`) |
+    | `server.service.type` | Yes | `ClusterIP`, `NodePort`, or `LoadBalancer` |
+    | `server.service.port` | Yes | Service port |
+    | `server.service.targetPort` | Yes | Container port (default: `8081`) |
+    | `server.hop.user` | Yes | Hop Server admin username |
+    | `server.hop.port` | Yes | Hop Server HTTP port |
+    | `server.ingress.enabled` | Yes | Enable Ingress resource |
+    | `server.ingress.hosts` | Yes | List of hostnames for the Ingress |
+    | `server.persistence.enabled` | No | Mount a PersistentVolumeClaim |
+    | `server.autoscaling.enabled` | No | Enable HorizontalPodAutoscaler |
+    | `server.resources` | No | CPU/memory `requests` and `limits` |
+  </Accordion>
+
+  <Accordion title="Hop Web values (web.*)">
+    | Key | Required | Description |
+    |-----|----------|-------------|
+    | `web.enabled` | Yes | Deploy the Hop Web component |
+    | `web.replicaCount` | Yes | Number of pod replicas |
+    | `web.image.name` | Yes | Image name (default: `docker.io/apache/hop-web`) |
+    | `web.image.tag` | Yes | Image tag / release version |
+    | `web.service.type` | Yes | `ClusterIP`, `NodePort`, or `LoadBalancer` |
+    | `web.service.port` | Yes | Service port (default: `8080`) |
+    | `web.ingress.enabled` | Yes | Enable Ingress resource |
+    | `web.ingress.hosts` | Yes | List of hostnames for the Ingress |
+    | `web.autoscaling.enabled` | No | Enable HorizontalPodAutoscaler |
+  </Accordion>
+</AccordionGroup>
+
+### Example: deploy Hop Server only
+
+```yaml
+# custom-values.yaml
+server:
+  enabled: true
+  replicaCount: 1
+  image:
+    name: docker.io/apache/hop
+    tag: "2.6.0"
+  service:
+    http:
+      type: LoadBalancer
+      port: 80
+      targetPort: 8080
+  hop:
+    user: admin
+    port: 8080
+  ingress:
+    enabled: true
+    hosts:
+      - hop-server.example.com
+
+web:
+  enabled: false
+```
+
+```bash
+helm install hop-prod ./helm/hop -f custom-values.yaml
+```
+
+<Warning>
+The Helm chart default values do not set resource `requests` or `limits`. Always set appropriate resource constraints before deploying to a production cluster to prevent a Hop workload from starving other pods.
+</Warning>

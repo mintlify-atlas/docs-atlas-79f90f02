@@ -1,0 +1,346 @@
+---
+title: "Apache Hop pipeline transforms: complete reference"
+description: "Categorized guide to Apache Hop transforms: Input, Output, manipulation, scripting, joins, streaming, and more — with parallelism and partitioning notes."
+---
+
+Transforms are the fundamental building blocks of an Apache Hop pipeline. Each transform is a small, focused unit of work — reading a file, filtering rows, calling a REST API, or writing to a database. Combining transforms into a directed network is how you build powerful ETL and data-orchestration solutions. Apache Hop ships with more than 150 transforms organized into logical categories.
+
+## Working with transforms on the canvas
+
+**Adding a transform** — click anywhere on the pipeline canvas to open the search dialog. Type part of the name, category, or tag to filter, then click to place the transform.
+
+**Configuring a transform** — double-click the transform icon to open its settings dialog.
+
+**Transform context menu** — single-click a transform to reveal quick actions:
+
+| Action | Description |
+|---|---|
+| Edit the transform | Open the settings dialog |
+| Detach transform | Remove the transform from all connected hops |
+| Create hop | Wire this transform to another |
+| Set the number of transforms | Run multiple copies in parallel (see below) |
+| Specify transform partitioning | Route rows to specific copies by partition key |
+| Preview & debug output | Inspect rows leaving this transform |
+| Show fields entering / exiting | Display field names and types at this point |
+| Distribute rows / Copy rows | Control how rows fan out to multiple downstream transforms |
+| Transform error handling | Route error rows to a dedicated error stream |
+| Sniff output | See the last 50 live rows during a running pipeline |
+
+## Parallelism: transform copies
+
+Every transform runs in its own thread by default. You can start **multiple copies** of the same transform to increase throughput — useful for CPU-bound processing on multi-core machines. Set the copy count via **Set the number of transforms** in the context menu; the canvas shows an `x2` (or `xN`) badge on the transform icon.
+
+When rows flow from a single-copy transform into a multi-copy transform, Hop distributes them in **round-robin** order by default. If the receiving transform performs stateful aggregation (e.g., Group By), round-robin distribution produces incorrect results because related rows end up on different copies. Use **partitioning** to fix this.
+
+<Note>
+  The **number of copies** feature maps directly to JVM threads within a single Hop process. It is distinct from Beam-level parallelism, which is controlled by the runner and cluster configuration.
+</Note>
+
+## Partitioning
+
+Partitioning ensures that rows sharing the same key always reach the same transform copy. This is essential for correctness when multiple copies of an aggregation transform run in parallel.
+
+**How to apply partitioning:**
+
+1. Define a **Partition Schema** in your project metadata (name and number of partitions).
+2. Right-click a transform → **Specify transform partitioning** → choose the schema and the partitioning method (e.g., *Remainder of division* on the key field).
+3. Hop automatically starts one transform copy per partition.
+
+When a partitioned transform passes data to another transform that uses the **same schema**, rows travel in isolated swimlanes — no re-shuffling, no extra buffers. If the downstream transform uses a *different* schema, Hop re-partitions the data, allocating buffers from every source copy to every target copy.
+
+**Partitioning rules:**
+
+- A partitioned transform spawns one copy per partition.
+- Moving from a non-partitioned to a partitioned transform triggers re-partitioning and allocates N×M row-set buffers.
+- Moving between transforms with the same schema is swimlane-safe: no extra buffers.
+- Moving between transforms with different schemas forces re-partitioning.
+
+<Tip>
+  The **Table output** transform also supports row-level partitioning to distribute rows across different tables by a field value — useful for date-based or tenant-based partitioning at the storage layer.
+</Tip>
+
+## Transform categories
+
+<AccordionGroup>
+  <Accordion title="Input">
+    Read data from files, databases, APIs, messaging systems, and cloud services.
+
+    | Transform | Description |
+    |---|---|
+    | CSV File Input | High-performance CSV reader |
+    | Text File Input | Flexible delimited and fixed-width file reader |
+    | Excel Input | Read `.xls` / `.xlsx` workbooks |
+    | JSON Input | Parse JSON documents |
+    | XML Input Stream (StAX) | Stream-based XML parsing |
+    | YAML Input | Parse YAML files |
+    | Table Input | Execute a SQL query and read rows |
+    | Database Join | Enrich rows with a parameterized SQL lookup |
+    | MongoDB Input | Query MongoDB collections |
+    | Cassandra Input | Read from Apache Cassandra |
+    | Kafka Consumer | Consume messages from Apache Kafka topics |
+    | Azure Event Hubs Listener | Consume from Azure Event Hubs |
+    | AWS SQS Reader | Read from Amazon SQS queues |
+    | Salesforce Input | Query Salesforce objects via SOAP API |
+    | Google Sheets Input | Read from Google Sheets |
+    | LDAP Input | Query LDAP/Active Directory |
+    | Email Messages Input | Read email from an IMAP/POP3 mailbox |
+    | REST Client | Call a REST endpoint and ingest the response |
+    | HTTP client | Issue HTTP GET requests |
+    | Avro File Input | Read Avro container files |
+    | Parquet File Input | Read Parquet files |
+    | Get filenames | List files matching a path pattern |
+    | Get System Info | Inject system variables (date, hostname, etc.) |
+    | Data Grid | Define static inline data |
+    | Row Generator | Generate a fixed number of empty or static rows |
+    | Fake data | Generate realistic fake data for testing |
+  </Accordion>
+
+  <Accordion title="Output">
+    Write processed rows to files, databases, APIs, messaging systems, and cloud targets.
+
+    | Transform | Description |
+    |---|---|
+    | Text File Output | Write delimited or fixed-width text files |
+    | CSV File Output (via Text File Output) | Standard CSV output |
+    | Excel Writer | Write `.xlsx` workbooks |
+    | JSON Output / Enhanced JSON Output | Write JSON documents |
+    | XML Output | Write XML files |
+    | SQL File Output | Generate SQL INSERT scripts |
+    | Table Output | Insert rows into a database table |
+    | Insert / Update | Insert or update rows based on a key lookup |
+    | Update | Update rows in a database table |
+    | Delete | Delete rows from a database table |
+    | Synchronize after merge | Apply a merge flag field to insert/update/delete |
+    | MongoDB Output | Write to MongoDB collections |
+    | Cassandra Output | Write to Apache Cassandra |
+    | Kafka Producer | Publish messages to Kafka topics |
+    | Azure Event Hubs Writer | Write to Azure Event Hubs |
+    | AWS SNS Notify | Publish to Amazon SNS topics |
+    | Salesforce Insert / Update / Upsert / Delete | Write to Salesforce objects |
+    | Google Sheets Output | Write to Google Sheets |
+    | LDAP Output | Write to LDAP directories |
+    | Avro File Output | Write Avro container files |
+    | Parquet File Output | Write Parquet files |
+    | Mail | Send email messages |
+    | Write to log | Write rows to the Hop log |
+  </Accordion>
+
+  <Accordion title="Transform and data manipulation">
+    Reshape, clean, enrich, and reshape row streams.
+
+    | Transform | Description |
+    |---|---|
+    | Select Values | Select, rename, reorder, and change types of fields |
+    | Filter Rows | Split a stream by a boolean condition |
+    | Switch / Case | Route rows to different targets by a field value |
+    | Calculator | Apply 100+ built-in mathematical and string functions |
+    | Formula | Excel-style formula evaluation |
+    | Replace in String | Find and replace within string fields |
+    | String operations | Trim, pad, upper/lower-case, and more |
+    | Strings cut | Extract substrings by position |
+    | Regex Evaluation | Extract capture groups with a regular expression |
+    | If Null | Replace null values with a default |
+    | Null If | Set a field to null when it matches a value |
+    | Coalesce | Return the first non-null value from a list of fields |
+    | Value Mapper | Map discrete values to replacements via a lookup table |
+    | Number range | Categorize numeric values into labeled ranges |
+    | Add Constants | Add literal constant fields to a row |
+    | Add a Checksum | Append a CRC32, MD5, SHA-1, or SHA-256 hash field |
+    | Add Sequence | Append an auto-incrementing sequence number |
+    | Clone row | Duplicate each row N times |
+    | Split Fields | Split one field into multiple fields by a delimiter |
+    | Split fields to rows | Split one field into multiple rows |
+    | Concat Fields | Concatenate multiple fields into one |
+    | Row Normaliser | Pivot columns to rows (unpivot) |
+    | Row Denormaliser | Pivot rows to columns (pivot) |
+    | Row Flattener | Flatten repeated groups into a single row |
+    | Analytic Query | Window functions: lag, lead, running totals |
+    | Sort Rows | Sort a stream by one or more fields |
+    | Unique Rows | Remove duplicate rows (requires sorted input) |
+    | Unique Rows (HashSet) | Remove duplicates without pre-sorting |
+    | Sample Rows | Keep every Nth row |
+    | Reservoir Sampling | Keep a random fixed-size sample from a stream |
+    | Delay row | Introduce a fixed delay between rows |
+    | Detect Empty Stream | Trigger downstream when the input stream is empty |
+    | Identify last row | Add a boolean field that is true on the final row |
+    | Blocking transform | Buffer all input before passing it downstream |
+    | Block until transforms finish | Wait for a set of transforms to complete |
+    | Set field value to a constant | Overwrite a field with a literal value |
+    | Set field value to a field | Copy a field value from another field |
+    | Token Replacement | Replace `${TOKEN}` placeholders in text fields |
+    | Static Schema Mapping | Map source fields to target fields by name |
+    | Standardize Phone Number | Normalize phone number formats |
+  </Accordion>
+
+  <Accordion title="Lookup and join">
+    Combine and enrich streams from multiple sources.
+
+    | Transform | Description |
+    |---|---|
+    | Stream Lookup | In-memory lookup against a secondary input stream |
+    | Database Lookup | Per-row lookup against a database table or view |
+    | Combination lookup/update | Lookup or insert a surrogate key (dimension helper) |
+    | Dimension lookup/update | Type-1/2/3 slowly changing dimension management |
+    | Merge Join | Join two sorted streams (inner, left outer, right outer, full outer) |
+    | Merge rows (diff) | Compare two sorted streams and flag changed rows |
+    | Join Rows | Cartesian product of two streams |
+    | Multiway Merge Join | Join more than two streams simultaneously |
+    | Sorted Merge | Merge multiple sorted streams into one sorted output |
+    | Append Streams | Concatenate two streams sequentially |
+    | Fuzzy match | Approximate string matching against a reference list |
+  </Accordion>
+
+  <Accordion title="Scripting and custom logic">
+    Extend pipeline logic with code when no built-in transform fits.
+
+    | Transform | Description |
+    |---|---|
+    | Script | Multi-language scripting via JSR-223 (Groovy, Python, etc.) |
+    | JavaScript | Execute ECMAScript (Rhino engine) |
+    | User Defined Java Class | Write and compile arbitrary Java logic at runtime |
+    | User Defined Java Expression | Evaluate a single Java expression per field |
+    | Java Filter | Filter rows using a compiled Java boolean expression |
+    | Formula | OpenFormula expressions (LibreOffice compatible) |
+    | Drools Rule Executor | Execute JBoss Drools rules against each row |
+    | Drools Rule Accumulator | Accumulate rows and evaluate Drools rules in bulk |
+  </Accordion>
+
+  <Accordion title="Aggregation and grouping">
+    Summarize and aggregate row streams.
+
+    | Transform | Description |
+    |---|---|
+    | Group By | Aggregate rows by key fields (requires sorted input) |
+    | Memory Group By | Aggregate rows entirely in memory (no sort required; Beam-compatible) |
+    | Closure | Compute transitive closure of a hierarchy |
+  </Accordion>
+
+  <Accordion title="Pipeline and workflow control">
+    Orchestrate sub-pipelines and workflows from within a pipeline.
+
+    | Transform | Description |
+    |---|---|
+    | Pipeline Executor | Execute a child pipeline once per row (or per batch) |
+    | Simple Mapping | Call a reusable sub-pipeline (mapping) |
+    | Mapping Input / Output | Define the interface of a reusable mapping pipeline |
+    | Workflow Executor | Trigger a workflow from inside a pipeline |
+    | Metadata Injection | Dynamically configure a template pipeline at runtime |
+    | Copy rows to result | Pass rows to the parent workflow's result set |
+    | Get Rows from Result | Receive rows from the parent workflow's result set |
+    | Get files from result | Receive file names from the parent workflow |
+    | Set files in result | Add file names to the parent workflow's result |
+    | Set Variables | Write field values to Hop variables for downstream use |
+    | Get variables | Read Hop variables into fields |
+    | Abort | Stop the pipeline immediately with a custom message |
+    | Dummy (do nothing) | Passthrough; useful as a placeholder or branch terminator |
+  </Accordion>
+
+  <Accordion title="Big data and streaming">
+    Read from and write to cloud-native and streaming platforms.
+
+    | Transform | Description |
+    |---|---|
+    | Beam File Input | Read text files in a Beam pipeline (GCS, HDFS, S3) |
+    | Beam File Output | Write text files in a Beam pipeline |
+    | Beam BigQuery Input | Read from Google BigQuery |
+    | Beam BigQuery Output | Write to Google BigQuery |
+    | Beam Bigtable Input | Read from Google Bigtable |
+    | Beam Bigtable Output | Write to Google Bigtable |
+    | Beam GCP Pub/Sub : Publish | Publish to Google Cloud Pub/Sub |
+    | Beam GCP Pub/Sub : Subscribe | Subscribe to Google Cloud Pub/Sub |
+    | Beam Kafka Consume | Consume Kafka in a Beam pipeline |
+    | Beam Kafka Produce | Produce to Kafka in a Beam pipeline |
+    | Beam Kinesis Consume | Consume from Amazon Kinesis in a Beam pipeline |
+    | Beam Kinesis Produce | Produce to Amazon Kinesis in a Beam pipeline |
+    | Beam Timestamp | Assign or extract event timestamps in a Beam pipeline |
+    | Beam Window | Apply Beam windowing strategies (tumbling, sliding, session) |
+  </Accordion>
+
+  <Accordion title="Database utilities">
+    Specialized database operations beyond basic read/write.
+
+    | Transform | Description |
+    |---|---|
+    | Execute SQL script | Run a DDL or DML script (no row output) |
+    | Execute row SQL script | Run a parameterized SQL script once per row |
+    | Call DB procedure | Call a stored procedure |
+    | Dynamic SQL row | Build and execute arbitrary SQL per row |
+    | Table Compare | Compare two tables and report differences |
+    | Table Exists | Check whether a table exists |
+    | Column exists | Check whether a column exists in a table |
+    | Get table names | Retrieve table names from a database schema |
+    | JDBC Metadata | Retrieve JDBC metadata (catalogs, columns, etc.) |
+    | PostgreSQL Bulk Loader | High-speed COPY into PostgreSQL |
+    | MySQL Bulk Loader | LOAD DATA INFILE into MySQL |
+    | Oracle Bulk Loader | SQL*Loader into Oracle |
+    | Snowflake Bulk Loader | COPY INTO Snowflake |
+    | Redshift Bulk Loader | COPY INTO Amazon Redshift |
+    | Vertica Bulk Loader | Vertica COPY |
+    | MonetDB Bulk Loader | MonetDB bulk import |
+    | Doris Bulk Loader | Stream Load into Apache Doris |
+    | Dimension lookup/update | Type-1/2 SCD management |
+  </Accordion>
+
+  <Accordion title="File and data format utilities">
+    Handle file formats, compression, encoding, and metadata.
+
+    | Transform | Description |
+    |---|---|
+    | Get filenames | List files matching path patterns |
+    | Get files rowcount | Count rows in text files |
+    | File exists | Check whether a file exists |
+    | Check if file is locked | Test for file locks before reading |
+    | File Metadata | Detect file structure and field types automatically |
+    | Load file content in memory | Read a small file's entire content into a field |
+    | Change file encoding | Convert file character encoding |
+    | Process files | Apply an action (move, copy, delete) to files |
+    | Zip file | Compress files into a ZIP archive |
+    | Serialize to file / De-Serialize from file | Serialize rows to a binary file and read them back |
+    | EDI to XML | Convert EDI messages to XML |
+    | Add XML | Build an XML fragment from fields |
+    | Get Data From XML | Extract values from an XML field using XPath |
+    | XML Join | Merge XML fragments |
+    | XML Output | Write rows to an XML file |
+    | XSD Validator | Validate XML against a schema |
+    | XSL Transformation | Apply an XSLT stylesheet to an XML field |
+    | Apache Tika | Extract text and metadata from any document format |
+    | Avro Decode / Encode | Serialize/deserialize Avro binary in a field |
+    | HTML 2 Text | Strip HTML markup from a field |
+    | Properties file Input / Output | Read and write Java `.properties` files |
+  </Accordion>
+
+  <Accordion title="Validation and quality">
+    Enforce data quality rules and detect anomalies.
+
+    | Transform | Description |
+    |---|---|
+    | Data Validator | Validate fields against configurable rules |
+    | Credit card validator | Validate credit card numbers using Luhn algorithm |
+    | Regex Evaluation | Validate or extract with regular expressions |
+    | XSD Validator | Validate XML documents against an XSD schema |
+    | Table Compare | Diff two tables and produce a difference report |
+    | Fuzzy match | Detect approximate matches for deduplication |
+    | Stream Schema Merge | Merge streams with different schemas into one |
+    | Check if webservice is available | Verify a URL is reachable before proceeding |
+  </Accordion>
+
+  <Accordion title="Metadata and introspection">
+    Inspect and manipulate pipeline metadata at runtime.
+
+    | Transform | Description |
+    |---|---|
+    | Metadata structure of stream | Output field names and types as rows |
+    | Metadata Input | Read Hop metadata objects as rows |
+    | Get System Info | Inject runtime variables (start time, hostname, PID, etc.) |
+    | Execution Information | Read pipeline execution history from an execution location |
+    | Pipeline Data Probe | Sample rows flowing through a pipeline for monitoring |
+    | Pipeline Logging | Capture transform-level log entries as rows |
+    | Workflow Logging | Capture workflow action log entries as rows |
+    | Database Impact Input | List the database fields accessed by a pipeline |
+    | Execute Unit Tests | Run Hop unit tests from within a pipeline |
+  </Accordion>
+</AccordionGroup>
+
+## Metadata injection support
+
+Most transforms support **Metadata Injection (MDI)** — the ability to have their configuration supplied at runtime from another pipeline rather than being hard-coded at design time. This is essential for building template pipelines that handle many similar layouts with a single pipeline definition. Refer to the [pipeline overview](/pipelines/overview#error-handling) and the ETL Metadata Injection transform documentation for details.

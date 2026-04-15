@@ -1,0 +1,210 @@
+---
+title: "Run Apache Hop pipelines on Spark, Flink, and Dataflow"
+description: "Execute Apache Hop pipelines on Spark, Flink, or Google Dataflow via Apache Beam — covering runners, version matrix, transform behavior, and fat-jar setup."
+---
+
+Apache Hop's Beam integration lets you take a pipeline you designed visually in the Hop GUI and execute it at scale on a distributed processing engine — without rewriting a single line of code. Hop translates your pipeline's metadata into an Apache Beam graph at runtime, then submits that graph to the runner of your choice: Apache Spark, Apache Flink, Google Cloud Dataflow, or the local Direct runner for testing.
+
+## How the integration works
+
+[Apache Beam](https://beam.apache.org) is a unified programming model for batch and streaming data processing. Beam programs (called *pipelines*) are expressed using a language-agnostic API and executed by a *runner* that targets a specific compute engine.
+
+Hop acts as a Beam program generator: the various Beam pipeline engine plugins inspect your pipeline's metadata one transform at a time and build the equivalent Beam `PCollection` graph. Because Hop and Beam share the same vocabulary — both use the word *pipeline* and deal with streams of records — the mapping is natural.
+
+Hop provides four standard Beam execution paths:
+
+<CardGroup cols={2}>
+  <Card title="Beam Spark" icon="bolt" href="/pipelines/run-configurations#beam-spark-pipeline-engine">
+    Execute on Apache Spark for batch and streaming workloads with RDD-level fault tolerance.
+  </Card>
+  <Card title="Beam Flink" icon="water" href="/pipelines/run-configurations#beam-flink-pipeline-engine">
+    Execute on Apache Flink for high-throughput streaming with exactly-once guarantees and native backpressure.
+  </Card>
+  <Card title="Beam Dataflow" icon="cloud" href="/pipelines/run-configurations#beam-dataflow-pipeline-engine">
+    Execute on Google Cloud Dataflow — a fully managed, auto-scaling service — for hands-off large-scale batch and streaming.
+  </Card>
+  <Card title="Beam Direct" icon="circle-play" href="/pipelines/run-configurations#beam-direct-pipeline-engine">
+    Run locally for testing and validating that your pipeline is Beam-model-compliant before deploying to a cluster.
+  </Card>
+</CardGroup>
+
+## Supported version matrix
+
+| Hop version | Beam version | Spark version | Flink version |
+|---|---|---|---|
+| 2.18.0 | 2.71.0 | 3.5.x (Scala 2.12) | 1.19.x |
+| 2.17.0 | 2.70.0 | 3.5.x (Scala 2.12) | 1.19.x |
+| 2.16.0 | 2.62.0 | 3.4.x (Scala 2.12) | 1.17.x |
+| 2.9.0 | 2.56.0 | 3.4.x (Scala 2.12) | 1.17.x |
+| 2.8.0 | 2.50.0 | 3.4.x (Scala 2.12) | 1.16.x |
+| 2.4.0 | 2.46.0 | 3.3.x (Scala 2.12) | 1.15.x |
+| 2.0.0 | 2.38.0 | 3.1.3 (Scala 2.12) | 1.14.4 |
+| 1.2.0 | 2.35.0 | 3.1.2 (Scala 2.12) | 1.13 |
+| 1.0.0 | 2.32.0 | 2.4.8 | 1.11 |
+
+## Transform behavior on Beam
+
+When a Beam runner executes your pipeline, it aims to maximize parallelism. Every transform can — and typically will — run as many concurrent copies as the cluster provides. Understanding how Hop handles different transform types is essential for writing correct Beam-compatible pipelines.
+
+### Beam-specific transforms
+
+A dedicated set of transforms in the **Big Data** category are designed exclusively for Beam pipelines. Their names all start with `Beam` to make them easy to identify:
+
+| Transform | Description |
+|---|---|
+| Beam File Input | Read text files from GCS, HDFS, S3, or local paths |
+| Beam File Output | Write text files to GCS, HDFS, S3, or local paths |
+| Beam BigQuery Input | Read from Google BigQuery tables or queries |
+| Beam BigQuery Output | Write to Google BigQuery |
+| Beam Bigtable Input | Read from Google Cloud Bigtable |
+| Beam Bigtable Output | Write to Google Cloud Bigtable |
+| Beam GCP Pub/Sub : Publish | Publish messages to Google Cloud Pub/Sub |
+| Beam GCP Pub/Sub : Subscribe | Subscribe to Google Cloud Pub/Sub |
+| Beam Kafka Consume | Consume from Apache Kafka (Beam-native) |
+| Beam Kafka Produce | Produce to Apache Kafka (Beam-native) |
+| Beam Kinesis Consume | Consume from Amazon Kinesis (Beam-native) |
+| Beam Kinesis Produce | Produce to Amazon Kinesis (Beam-native) |
+| Beam Timestamp | Assign or extract event-time timestamps |
+| Beam Window | Apply tumbling, sliding, or session windowing |
+
+### Universally supported transforms with Beam adaptations
+
+A handful of standard Hop transforms are translated into native Beam operations for improved performance and correctness:
+
+| Transform | Beam implementation |
+|---|---|
+| Memory Group By | `GroupByKey` — works without pre-sorting, correct across distributed copies |
+| Merge Join | `Join` extension library — input data does not need to be sorted |
+| Row Generator | `SyntheticBoundedSource` (fixed count) or `SyntheticUnboundedSource` (unbounded) |
+
+### All other transforms
+
+Standard Hop transforms that are not in the above categories run on Beam by wrapping the existing transform code in a Beam `ParDo`. Two special cases require extra care:
+
+<AccordionGroup>
+  <Accordion title="Non-Beam input transforms (e.g., Table Input, CSV File Input)">
+    Non-Beam input transforms must run in exactly one thread to avoid reading the source multiple times. Hop enforces this by wrapping the transform in a `GroupByKey` over a constant: `Create.Values → WithKeys → GroupByKey → Values → Flatten.Iterables → ParDo`. This overhead is visible in your Dataflow graph but is handled automatically.
+  </Accordion>
+  <Accordion title="Non-Beam output transforms (e.g., Table Output, Neo4j Output)">
+    Beam insists on running output work in parallel. Hop attempts to force single-threading, but this does not work reliably on all runners (Flink in particular re-parallelizes `GroupByKey(Void)`). Two strategies are available:
+
+    - **`SINGLE_BEAM` flag** — set the number-of-copies string of the transform to include `SINGLE_BEAM` to request single-threaded execution.
+    - **Per-copy output files** — instead of forcing one file, include `${Internal.Transform.ID}` in the filename. Each copy writes to a uniquely named file in the same folder, which avoids the single-thread problem entirely.
+  </Accordion>
+  <Accordion title="Row batching for database targets">
+    Beam streams rows in *bundles*. Transforms like `Table Output` or `Neo4j Cypher` that benefit from batch inserts see poor performance when each row is committed individually. To enable batching:
+
+    1. Set the number-of-copies string to include **`BATCH`**.
+    2. Configure two parameters in the Beam run configuration:
+       - **Streaming Hop transforms flush interval (ms)** — how long to accumulate rows before forcing a flush. Use lower values (≤ 500) for latency-sensitive streaming jobs; higher values (≥ 10,000) for long-running batch jobs.
+       - **Hop streaming transforms buffer size** — maximum rows in the buffer; align this with the batch size in the transform's own settings.
+
+    A **Flushes** metric in the execution results view shows how many times the buffer was flushed to the underlying transform code.
+  </Accordion>
+  <Accordion title="Info transforms (side inputs)">
+    Transforms like `Stream Lookup` that read from a secondary input stream use Beam *side inputs* (`PCollectionView`). This is fully supported and handled transparently.
+  </Accordion>
+  <Accordion title="Target transforms (additional outputs)">
+    Transforms like `Filter Rows` and `Switch / Case` that route rows to multiple downstream targets use Beam's *additional outputs* API. This is fully supported.
+  </Accordion>
+</AccordionGroup>
+
+## Unsupported transforms on Beam
+
+A small number of transforms cannot be used in Beam pipelines because they rely on global ordering or sequential state that is incompatible with distributed execution:
+
+<Warning>
+  The following transforms are **not supported** on any Beam runner. Use the suggested alternatives.
+</Warning>
+
+| Unsupported transform | Reason | Alternative |
+|---|---|---|
+| Unique Rows | Requires sorted, globally ordered input | No direct equivalent; use `Memory Group By` to collect distinct keys |
+| Group By | Requires sorted input | Use **Memory Group By** instead |
+| Sort Rows | Global sort is not available on distributed runners | Restructure your pipeline to avoid global sorting |
+
+The **Row Denormaliser** transform works on Beam but produces correct results only when all rows for a given key arrive in the same bundle — which is not guaranteed. Mitigate this by following the Denormaliser with a `Memory Group By` that picks the first non-null value of each de-normalized field.
+
+## Pipeline design constraints for Beam
+
+Beyond unsupported transforms, keep the following in mind when designing pipelines that target Beam runners:
+
+- **No global ordering.** Rows are continuously reshuffled to maximize parallelism. Any transform that assumes an ordered input (Sort Rows, Group By, Unique Rows) will not produce correct results.
+- **Embarrassingly parallel by default.** Every transform may run in many concurrent copies. Design outputs to handle concurrent writes (per-copy filenames, upsert logic, idempotent operations).
+- **No preview or debug.** Because execution is distributed, the Preview & debug feature is not available for Beam pipelines. To validate output, run the pipeline and compare the results to a golden dataset in a separate local pipeline.
+- **No unit testing.** Unit tests are not supported on Beam runners for similar reasons. Test with a local engine first.
+- **No pause/breakpoint.** Pausing a distributed pipeline mid-execution is not supported.
+- **Row order within a bundle is not guaranteed.** Do not write logic that depends on the order rows arrive at a transform.
+
+## Fat jars
+
+Spark, Flink, and Dataflow require all pipeline code — Hop core, plugins, and your custom classes — to be available on the cluster classpath. The simplest way to satisfy this is a *fat jar*: a single JAR that contains everything.
+
+Generate a fat jar from the Hop GUI (**Tools → Generate a Hop fat jar...**) or via the command line:
+
+```bash
+sh hop-conf.sh -fj /path/to/output/hop-fat.jar
+```
+
+The generated fat jar path can then be referenced in any Beam run configuration under **Fat jar file location**.
+
+<Note>
+  Regenerate the fat jar after installing or removing plugins or after upgrading Hop. The fat jar captures a snapshot of your Hop installation at the time it is built.
+</Note>
+
+## Submitting pipelines from the command line
+
+All Beam runners share the same `MainBeam` entry point for command-line submission. The four positional arguments are:
+
+| Argument | Description |
+|---|---|
+| 1 | Absolute path to the `.hpl` pipeline file |
+| 2 | Path to the metadata JSON export (produced via **Tools → Export metadata** in the GUI) |
+| 3 | Name of the pipeline run configuration to use |
+| 4 (optional) | Path to an environment JSON file containing variable overrides |
+
+<Tabs>
+  <Tab title="Flink">
+    ```bash
+    bin/flink run \
+      --class org.apache.hop.beam.run.MainBeam \
+      --parallelism 4 \
+      -D PROJECT_HOME=/my/project/home \
+      /path/to/hop-fat.jar \
+      /my/project/home/pipeline.hpl \
+      metadata-export.json \
+      FlinkRunConfig
+    ```
+  </Tab>
+  <Tab title="Spark">
+    ```bash
+    spark-submit \
+      --master spark://master-host:7077 \
+      --class org.apache.hop.beam.run.MainBeam \
+      --driver-java-options '-DPROJECT_HOME=/my/project/home' \
+      hop-fat.jar \
+      /my/project/home/pipeline.hpl \
+      metadata-export.json \
+      SparkRunConfig
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+  Project configurations and environment files are not automatically propagated to the Flink or Spark runtimes. Pass variables to the JVM explicitly — via `env.java.opts` in `flink-conf.yaml` for Flink, or `--driver-java-options` for Spark. Prefer absolute paths (or `PROJECT_HOME`-based paths) over relative paths like `${Internal.Entry.Current.Folder}` in remote execution contexts.
+</Note>
+
+## Beam file definitions
+
+The **Beam File Input** and **Beam File Output** transforms require you to define the file layout — field names, types, formats, and delimiters — through a **Beam File Definition** metadata object. This definition is referenced in the transform's settings and tells Beam how to serialize and deserialize rows to and from text.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Run configurations reference" icon="sliders" href="/pipelines/run-configurations">
+    Detailed settings for every engine type, including all Beam runner options.
+  </Card>
+  <Card title="Transforms reference" icon="wrench" href="/pipelines/transforms">
+    Browse Beam-specific transforms and understand parallelism options.
+  </Card>
+</CardGroup>

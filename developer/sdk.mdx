@@ -1,0 +1,342 @@
+---
+title: "Apache Hop Java SDK: embed and run pipelines in code"
+description: "Use the Apache Hop Java SDK to initialize the runtime, execute pipelines and workflows programmatically, inject input rows, and capture output and logs."
+---
+
+The Apache Hop Java SDK lets you embed the full Hop runtime directly in your own Java applications. You can load pipeline and workflow definitions, execute them programmatically, inject rows of data into a running pipeline, listen for output rows, and access structured logging — all without running a separate Hop server or using the Hop GUI.
+
+<CardGroup cols={2}>
+  <Card title="Run pipelines" icon="play">
+    Load `.hpl` files or construct pipeline graphs in code and execute them with any run configuration.
+  </Card>
+  <Card title="Run workflows" icon="workflow">
+    Load `.hwf` files or build workflow graphs and execute them with full result tracking.
+  </Card>
+  <Card title="Inject and capture data" icon="database">
+    Feed rows into a running pipeline and listen for rows coming out of specific transforms.
+  </Card>
+  <Card title="Access logs" icon="file-text">
+    Retrieve structured log events for pipelines, workflows, transforms, and actions via the logging registry.
+  </Card>
+</CardGroup>
+
+## Maven dependency
+
+The SDK is built into the `hop-engine` artifact. Add it to your `pom.xml`:
+
+```xml
+<dependency>
+  <groupId>org.apache.hop</groupId>
+  <artifactId>hop-engine</artifactId>
+  <version>2.18.0</version>
+</dependency>
+```
+
+<Note>
+  Replace `2.18.0` with the version you want to use. Check the [Apache Hop releases page](https://hop.apache.org/download/) for the latest stable version.
+</Note>
+
+## Initialization
+
+Before using any Hop API, initialize the runtime. This loads configuration, discovers and registers all plugins, sets up data types, and bootstraps the logging system.
+
+```java
+HopEnvironment.init();
+```
+
+Call this once at application startup. If you only need the core layer (no pipelines or workflows), you can use the lighter `HopClientEnvironment.init()` instead.
+
+### Plugin folders
+
+By default, Hop looks for plugins in a relative `plugins/` folder (the standard installation layout). To load plugins from custom locations, set the `HOP_PLUGIN_BASE_FOLDERS` system property before calling `init()`:
+
+```java
+System.setProperty("HOP_PLUGIN_BASE_FOLDERS", "/opt/hop/plugins,/app/custom-plugins");
+HopEnvironment.init();
+```
+
+Multiple paths are separated by commas.
+
+## Variables
+
+Most Hop API calls accept an `IVariables` context. Create a default variable space that inherits any variables configured in `hop-config.json`:
+
+```java
+IVariables variables = Variables.getADefaultVariableSpace();
+```
+
+You can set additional variables on this object before passing it to metadata loaders or engine factories:
+
+```java
+variables.setVariable("PROJECT_HOME", "/opt/hop/projects/my-project");
+```
+
+## Metadata providers
+
+Shared metadata objects (database connections, run configurations, and so on) are stored in a `HopMetadataProvider`. When you have a project on disk, point to its `metadata/` folder:
+
+```java
+IHopMetadataProvider metadataProvider = new JsonMetadataProvider(
+    Encr.getEncoder(),
+    "/opt/hop/projects/my-project/metadata",
+    variables
+);
+```
+
+To pass metadata to a remote server or serialize it into a single string, wrap it in a `SerializableMetadataProvider`.
+
+---
+
+## Pipelines
+
+### Loading from a file
+
+Load a pipeline definition from a `.hpl` XML file on disk:
+
+```java
+PipelineMeta pipelineMeta = new PipelineMeta(
+    "path/to/your-pipeline.hpl",  // file path
+    metadataProvider,             // metadata provider (see above)
+    true,                         // set internal variables
+    variables                     // variable space (see above)
+);
+```
+
+### Loading from an input stream
+
+```java
+PipelineMeta pipelineMeta = new PipelineMeta(
+    inputStream,       // java.io.InputStream
+    metadataProvider,  // metadata provider
+    true,              // set internal variables
+    variables          // variable space
+);
+```
+
+### Building a pipeline in code
+
+You can construct a complete pipeline graph programmatically without a file:
+
+```java
+PipelineMeta pipelineMeta = new PipelineMeta();
+
+// Add a Row Generator transform that produces 1 000 000 empty rows
+RowGeneratorMeta rowGeneratorMeta = new RowGeneratorMeta();
+rowGeneratorMeta.setRowLimit("1000000");
+TransformMeta rowGenerator = new TransformMeta("1M rows", rowGeneratorMeta);
+rowGenerator.setLocation(50, 50);
+pipelineMeta.addTransform(rowGenerator);
+
+// Add a Dummy (pass-through) output transform
+DummyMeta dummyMeta = new DummyMeta();
+TransformMeta dummy = new TransformMeta("Output", dummyMeta);
+dummy.setLocation(250, 50);
+pipelineMeta.addTransform(dummy);
+
+// Connect the two transforms with a hop
+PipelineHopMeta hop = new PipelineHopMeta(rowGenerator, dummy);
+pipelineMeta.addPipelineHop(hop);
+```
+
+### Executing a pipeline
+
+Use `PipelineEngineFactory` to create an engine that matches a named run configuration from your metadata:
+
+```java
+IPipelineEngine<PipelineMeta> pipelineEngine = PipelineEngineFactory.createPipelineEngine(
+    variables,         // variable space
+    "local",           // run configuration name
+    metadataProvider,  // metadata provider
+    pipelineMeta       // pipeline definition
+);
+
+// Start execution (runs in the background)
+pipelineEngine.execute();
+
+// Block until the pipeline finishes
+pipelineEngine.waitUntilFinished();
+
+// Inspect the result
+Result result = pipelineEngine.getResult();
+boolean success = result.getResult();  // true = no errors
+long errors = result.getNrErrors();
+```
+
+<Tip>
+  The run configuration named `"local"` is the built-in local execution engine. You can define additional run configurations (remote, Beam, and so on) as metadata objects in your project's `metadata/` folder and reference them by name here.
+</Tip>
+
+### Injecting rows into a pipeline
+
+Row injection is supported only on the `LocalPipelineEngine`. Call `addRowProducer` after `prepareExecution()` but before `startThreads()`:
+
+```java
+LocalPipelineEngine localPipeline = (LocalPipelineEngine) pipelineEngine;
+localPipeline.prepareExecution();
+
+RowProducer rowProducer = localPipeline.addRowProducer("Input Transform", 0);
+
+localPipeline.startThreads();
+
+// Build and inject rows
+IRowMeta rowMeta = new RowMeta();
+rowMeta.addValueMeta(new ValueMetaString("name"));
+
+Object[] row = new Object[]{ "Alice" };
+rowProducer.putRow(rowMeta, row);
+
+// Signal that no more rows will arrive
+rowProducer.finished();
+
+localPipeline.waitUntilFinished();
+```
+
+### Capturing output rows from a pipeline
+
+Attach a `RowAdapter` (or implement `IRowListener`) to any transform after `prepareExecution()`:
+
+```java
+localPipeline.prepareExecution();
+
+ITransform outputTransform = localPipeline.getTransform("Output Transform", 0);
+outputTransform.addRowListener(new RowAdapter() {
+    @Override
+    public void rowWrittenEvent(IRowMeta rowMeta, Object[] row) throws HopTransformException {
+        // Called for each row written by this transform
+        System.out.println(rowMeta.getString(row, null));
+    }
+});
+
+localPipeline.startThreads();
+localPipeline.waitUntilFinished();
+```
+
+---
+
+## Workflows
+
+### Loading from a file
+
+Load a workflow definition from a `.hwf` XML file:
+
+```java
+WorkflowMeta workflowMeta = new WorkflowMeta(
+    variables,                         // variable space
+    "path/to/your-workflow.hwf",       // file path
+    metadataProvider                   // metadata provider
+);
+```
+
+### Loading from an input stream
+
+```java
+WorkflowMeta workflowMeta = new WorkflowMeta(
+    inputStream,       // java.io.InputStream
+    metadataProvider,  // metadata provider
+    variables          // variable space
+);
+```
+
+### Building a workflow in code
+
+```java
+WorkflowMeta workflowMeta = new WorkflowMeta();
+
+// Add the mandatory Start action
+ActionStart actionStart = new ActionStart("Start");
+ActionMeta startMeta = new ActionMeta(actionStart);
+startMeta.setLocation(50, 50);
+workflowMeta.addAction(startMeta);
+
+// Add a Dummy action as a placeholder
+ActionDummy actionDummy = new ActionDummy("Dummy");
+ActionMeta dummyMeta = new ActionMeta(actionDummy);
+dummyMeta.setLocation(250, 50);
+workflowMeta.addAction(dummyMeta);
+
+// Connect with a hop
+WorkflowHopMeta hop = new WorkflowHopMeta(startMeta, dummyMeta);
+workflowMeta.addWorkflowHop(hop);
+```
+
+### Executing a workflow
+
+Workflow execution is synchronous. The method returns only when the workflow has finished.
+
+```java
+IWorkflowEngine<WorkflowMeta> workflowEngine = WorkflowEngineFactory.createWorkflowEngine(
+    variables,         // variable space
+    "local",           // run configuration name
+    metadataProvider,  // metadata provider
+    workflowMeta,      // workflow definition
+    null               // parent logging channel (null = root)
+);
+
+Result result = workflowEngine.startExecution();
+
+boolean success = result.getResult();  // true = no errors
+long errors = result.getNrErrors();
+```
+
+---
+
+## Logging
+
+### Log channels and the registry
+
+Every executing object (pipeline, workflow, transform, action) registers its own log channel in the `LoggingRegistry`. Each channel gets a unique UUID.
+
+```java
+// Access the registry
+LoggingRegistry registry = LoggingRegistry.getInstance();
+
+// Get all child log channel IDs from a parent channel ID
+List<String> childIds = registry.getLogChannelChildren(parentLogChannelId);
+```
+
+The channel hierarchy mirrors the execution hierarchy, giving you a complete lineage of what ran under what.
+
+### Retrieving log lines
+
+Log lines are stored as `HopLoggingEvent` objects in a `LoggingBuffer` inside the `HopLogStore`:
+
+```java
+int lastNr = HopLogStore.getLastBufferLineNr();
+List<HopLoggingEvent> events = HopLogStore.getAppender()
+    .getLogBufferFromTo(logChannelId, false, 0, lastNr);
+```
+
+Each event carries the log level, timestamp, message, and the channel ID it belongs to.
+
+To get a flat string of all log output for a channel:
+
+```java
+StringBuffer logText = HopLogStore.getAppender().getBuffer(logChannelId, false);
+System.out.println(logText);
+```
+
+<Note>
+  Get the log channel ID of a running pipeline or workflow with `pipelineEngine.getLogChannelId()` or `workflowEngine.getLogChannelId()`.
+</Note>
+
+---
+
+## Key classes reference
+
+| Class | Module | Description |
+|-------|--------|-------------|
+| `HopEnvironment` | `hop-engine` | Bootstraps the full Hop runtime including all plugins. |
+| `HopClientEnvironment` | `hop-core` | Lighter bootstrap for core-only usage (no engine). |
+| `IVariables` / `Variables` | `hop-core` | Variable context passed through the API. |
+| `IHopMetadataProvider` | `hop-core` | Provides access to shared metadata objects. |
+| `JsonMetadataProvider` | `hop-core` | File-system-backed metadata provider. |
+| `PipelineMeta` | `hop-engine` | Pipeline definition (transforms, hops, parameters). |
+| `IPipelineEngine` | `hop-engine` | Runtime interface for pipeline execution. |
+| `PipelineEngineFactory` | `hop-engine` | Creates pipeline engines by run configuration name. |
+| `WorkflowMeta` | `hop-engine` | Workflow definition (actions, hops, parameters). |
+| `IWorkflowEngine` | `hop-engine` | Runtime interface for workflow execution. |
+| `WorkflowEngineFactory` | `hop-engine` | Creates workflow engines by run configuration name. |
+| `RowProducer` | `hop-engine` | Feeds rows into a `LocalPipelineEngine` transform. |
+| `IRowListener` / `RowAdapter` | `hop-engine` | Receives rows written or read by a transform. |
+| `LoggingRegistry` | `hop-core` | Registry of all active log channels and their hierarchy. |
+| `HopLogStore` | `hop-core` | In-memory store of all logged events. |

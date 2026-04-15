@@ -1,0 +1,315 @@
+---
+title: "Deploy, configure, and secure your Apache Hop Server"
+description: "Start, configure, and secure Hop Server — Apache Hop's lightweight remote execution engine with a REST API for managing pipelines and workflows."
+---
+
+Hop Server is a lightweight HTTP server built on Jetty that accepts pipeline and workflow executions through a REST API and remote run configurations. It is the execution target for the **Remote Pipeline Engine** and **Remote Workflow Engine** run configurations in Hop GUI or hop-run, and can also be driven directly through its web services. A single Hop Server instance can manage multiple concurrent pipeline and workflow executions and exposes a browser-accessible status page.
+
+## Setting up and starting Hop Server
+
+<Steps>
+  <Step title="Locate the startup script">
+    The `hop-server` script lives in the root of your Hop installation directory.
+
+    - **Linux / macOS:** `hop-server.sh`
+    - **Windows:** `hop-server.bat`
+
+    Run the script without arguments to print the full usage summary.
+  </Step>
+
+  <Step title="Choose a startup method">
+    Hop Server can be started in three ways: command-line arguments, an XML configuration file, or a Docker container. The sections below cover each method.
+  </Step>
+
+  <Step title="Verify the server has started">
+    A successful startup produces two log lines within one or two seconds:
+
+    ```
+    2024/01/15 09:00:00 - HopServer - Installing timer to purge stale objects after 1440 minutes.
+    2024/01/15 09:00:01 - HopServer - Created listener for webserver @ address : 0.0.0.0:8080
+    ```
+
+    The server's status page is then accessible at `http://<host>:<port>/`.
+  </Step>
+
+  <Step title="Change the default credentials">
+    The default username and password are both `cluster`. Change these before exposing the server outside a local developer environment.
+  </Step>
+</Steps>
+
+## Startup options
+
+```
+hop-server [<hostname> <port>] | [<config-file>] [options]
+```
+
+| Short | Long | Description |
+|-------|------|-------------|
+| | `<hostname> <port>` | Positional: bind address and port (e.g. `0.0.0.0 8080`). |
+| `-n` | `--server-name` | Name of the server metadata object to start (requires `-e`). |
+| `-e` | `--environment` | Activate a lifecycle environment before startup. |
+| `-j` | `--project` | Activate a project before startup. |
+| `-l` | `--level` | Default logging level for pipelines/workflows: `NOTHING`, `ERROR`, `MINIMAL`, `BASIC`, `DETAILED`, `DEBUG`, `ROWLEVEL`. |
+| `-a` | `--auth` | Enable authentication (default: `true`). Pass `--auth=false` to disable. |
+| `-u` | `--userName` | Username for administrative CLI operations (not required to start the server). |
+| `-p` | `--password` | Password for administrative CLI operations. |
+| `-s` | `--system-properties` | Comma-separated `KEY=VALUE` JVM system properties. |
+| `-gs` | `--general-status` | Query a running server for its general status. |
+| `-ps` | `--pipeline-status` | Query the status of a named pipeline (also requires `--id`). |
+| `-ws` | `--workflow-status` | Query the status of a named workflow (also requires `--id`). |
+| `-id` | | Execution ID to query (used with `-ps` or `-ws`). |
+| `-h` | `--help` | Print usage and exit. |
+| `-V` | `--version` | Print version and exit. |
+
+## Starting with command-line arguments
+
+Pass the bind address and port directly as positional arguments:
+
+<Tabs>
+  <Tab title="Linux / macOS">
+    ```bash
+    # Bind to localhost only
+    ./hop-server.sh 127.0.0.1 8080
+
+    # Listen on all interfaces
+    ./hop-server.sh 0.0.0.0 8080
+
+    # Start with an active project environment
+    ./hop-server.sh -e graph-aws hop-server.xml
+    ```
+  </Tab>
+  <Tab title="Windows">
+    ```bat
+    REM Bind to localhost
+    hop-server.bat 127.0.0.1 8080
+
+    REM Explicit address with authentication credentials for admin queries
+    hop-server.bat 127.0.0.1 8080 --userName cluster --password cluster
+    ```
+  </Tab>
+</Tabs>
+
+## Starting with a configuration file
+
+For production deployments, define the server configuration in XML and pass the file path as the sole argument. This keeps credentials out of the process list.
+
+```xml
+<hop-server-config>
+
+  <hop-server>
+    <name>production-server</name>
+    <hostname>0.0.0.0</hostname>
+    <port>8080</port>
+    <shutdownPort>8079</shutdownPort>
+    <username>hopuser</username>
+    <password>s3cr3t</password>
+
+    <!-- Optional: serve metadata objects (database connections, etc.) from a folder -->
+    <metadata_folder>/opt/hop/metadata</metadata_folder>
+
+    <!-- Optional: enable HTTPS -->
+    <sslMode>Y</sslMode>
+    <sslConfig>
+      <keyStore>/path/to/keystore</keyStore>
+      <keyStorePassword>keystorePassword</keyStorePassword>
+      <keyPassword>keyPassword</keyPassword>
+    </sslConfig>
+  </hop-server>
+
+  <!-- Keep the web-server thread alive -->
+  <joining>true</joining>
+
+  <!-- Memory management: 0 = keep all lines / executions -->
+  <max_log_lines>0</max_log_lines>
+  <max_log_timeout_minutes>1440</max_log_timeout_minutes>
+  <object_timeout_minutes>1440</object_timeout_minutes>
+
+</hop-server-config>
+```
+
+<Tabs>
+  <Tab title="Linux / macOS">
+    ```bash
+    # Local file
+    ./hop-server.sh /opt/hop/config/hop-server-config.xml
+
+    # Remote file
+    ./hop-server.sh http://config.example.com/hop-server-config.xml
+
+    # File resolved relative to a project environment
+    ./hop-server.sh -e graph-aws hop-server.xml
+    ```
+  </Tab>
+  <Tab title="Windows">
+    ```bat
+    hop-server.bat C:\hop\config\hop-server-config.xml
+
+    hop-server.bat http://config.example.com/hop-server-config.xml
+    ```
+  </Tab>
+</Tabs>
+
+## Security
+
+<Warning>
+The default credentials are `cluster` / `cluster`. Change them before exposing Hop Server on any network beyond a local developer machine.
+</Warning>
+
+### Authentication
+
+Authentication is enabled by default (`--auth=true`). Every request to the REST API and the browser UI requires HTTP Basic credentials. The username and password are set either via the XML configuration file or, when using Docker, via the `HOP_SERVER_USER` and `HOP_SERVER_PASSWORD` environment variables.
+
+To disable authentication entirely (for isolated internal environments only):
+
+```bash
+./hop-server.sh --auth=false 127.0.0.1 8080
+```
+
+### SSL / HTTPS
+
+Generate a Java keystore and reference it in the server XML to encrypt traffic between Hop Server and its clients (Hop GUI, hop-run, browsers):
+
+```bash
+# 1. Generate a private key
+openssl genrsa -des3 -out hop.key
+
+# 2. Create a self-signed certificate
+openssl req -new -x509 -key hop.key -out hop.crt
+
+# 3. Package as PKCS12 and import into a JKS keystore
+openssl pkcs12 -inkey hop.key -in hop.crt -export -out hop.pkcs12
+keytool -importkeystore -srckeystore hop.pkcs12 -srcstoretype PKCS12 -destkeystore keystore
+```
+
+Then add the `<sslConfig>` and `<sslMode>` elements to your server XML (shown above).
+
+## Stopping Hop Server
+
+In a terminal session, press `Ctrl+C`. In headless environments, use the shutdown command against the configured shutdown port (default `8079`):
+
+<Tabs>
+  <Tab title="Linux / macOS">
+    ```bash
+    ./hop-server.sh 127.0.0.1 8080 -k -u cluster -p cluster
+
+    # With explicit shutdown port
+    ./hop-server.sh 127.0.0.1 8080 8079 -k -u cluster -p cluster
+    ```
+  </Tab>
+  <Tab title="Windows">
+    ```bat
+    hop-server.bat 127.0.0.1 8080 -k -u cluster -p cluster
+    ```
+  </Tab>
+</Tabs>
+
+## Querying a running server
+
+The same `hop-server` script doubles as a client to query a running instance.
+
+### General status
+
+<Tabs>
+  <Tab title="Linux / macOS">
+    ```bash
+    ./hop-server.sh -gs -u cluster -p cluster 127.0.0.1 8080
+    ```
+    ```
+    Pipelines: 0 found.
+    Workflows: 0 found.
+    ```
+  </Tab>
+  <Tab title="Windows">
+    ```bat
+    hop-server.bat -gs -u cluster -p cluster 127.0.0.1 8080
+    ```
+  </Tab>
+</Tabs>
+
+### Pipeline status
+
+```bash
+./hop-server.sh \
+  -ps my-pipeline \
+  -id 375c9113-b538-4559-8e98-ee02a435fbb9 \
+  -u cluster -p cluster \
+  -j my-project \
+  hop-server.xml
+```
+
+### Workflow status
+
+```bash
+./hop-server.sh \
+  -ws test-workflow \
+  -id e24b4549-edf0-4d77-987e-f103b630b4cc \
+  -u cluster -p cluster \
+  localhost 8080
+```
+
+## Browser UI
+
+Navigate to `http://<host>:<port>/` in a browser. You will be prompted for credentials (default: `cluster` / `cluster`). The status page lists all active and recently completed pipelines and workflows, with per-execution controls:
+
+| Button | Effect |
+|--------|--------|
+| Run | Start / re-run the selected pipeline or workflow |
+| Stop | Stop the running execution |
+| Cleanup | Release remote sockets and resources |
+| View details | Open a detail view with logs and metrics |
+| Remove | Remove the execution entry from the list |
+
+## REST API overview
+
+Hop Server exposes a set of HTTP endpoints under the `/hop/` path. All endpoints accept `GET` requests and return HTML, XML, or JSON depending on the optional `xml=Y` or `json=Y` query parameters.
+
+<AccordionGroup>
+  <Accordion title="Server status">
+    | Endpoint | Description |
+    |----------|-------------|
+    | `GET /hop/status/` | HTML overview of all pipelines, workflows, and server configuration |
+  </Accordion>
+
+  <Accordion title="Pipeline management">
+    | Endpoint | Description |
+    |----------|-------------|
+    | `GET /hop/registerPipeline` | Register a pipeline XML for execution |
+    | `GET /hop/prepareExec` | Prepare a registered pipeline for execution |
+    | `GET /hop/startExec` | Start a previously prepared pipeline |
+    | `GET /hop/startPipeline` | Prepare and start a pipeline in one call |
+    | `GET /hop/execPipeline` | Execute a pipeline directly from a file path on the server |
+    | `GET /hop/pipelineStatus` | Get execution status (HTML, XML, or JSON) |
+    | `GET /hop/pipelineImage` | Generate an SVG image of the pipeline graph |
+    | `GET /hop/pausePipeline` | Pause or resume a running pipeline |
+    | `GET /hop/stopPipeline` | Stop a pipeline |
+    | `GET /hop/removePipeline` | Remove a pipeline from the server list |
+    | `GET /hop/sniffTransform` | Sample rows from a transform's input or output |
+  </Accordion>
+
+  <Accordion title="Workflow management">
+    | Endpoint | Description |
+    |----------|-------------|
+    | `GET /hop/registerWorkflow` | Register a workflow XML for execution |
+    | `GET /hop/startWorkflow` | Prepare and start a workflow |
+    | `GET /hop/execWorkflow` | Execute a workflow directly from a file path on the server |
+    | `GET /hop/workflowStatus` | Get execution status (HTML, XML, or JSON) |
+    | `GET /hop/workflowImage` | Generate an SVG image of the workflow graph |
+    | `GET /hop/stopWorkflow` | Stop a workflow |
+    | `GET /hop/removeWorkflow` | Remove a workflow from the server list |
+  </Accordion>
+</AccordionGroup>
+
+<Tip>
+The `execPipeline` and `execWorkflow` endpoints execute synchronously from a file path on the server's file system, resolving `${PROJECT_HOME}` and other variables. They are the simplest way to trigger an execution over HTTP without pre-registering anything.
+
+Example: `GET http://localhost:8080/hop/execPipeline?pipeline=${PROJECT_HOME}/pipelines/load.hpl&level=BASIC`
+</Tip>
+
+## Enabling detailed Jetty logging
+
+To increase the verbosity of the Jetty server itself (useful when diagnosing connection or SSL issues), add the following JVM flags to the `HOP_OPTIONS` variable near the end of `hop-server.sh` or `hop-server.bat`:
+
+```bash
+-Dorg.eclipse.jetty.util.log.class=org.eclipse.jetty.util.log.StdErrLog \
+-Dorg.eclipse.jetty.LEVEL=DEBUG
+```

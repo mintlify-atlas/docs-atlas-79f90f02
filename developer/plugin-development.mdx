@@ -1,0 +1,184 @@
+---
+title: "Extending Apache Hop: plugin architecture and registry"
+description: "Apache Hop's plugin-first architecture lets you add transforms, actions, and metadata types in 20+ areas — discovered at runtime via annotations or XML."
+---
+
+Apache Hop is built around a plugin-first architecture. Almost every functional piece of Hop — transforms, workflow actions, database dialects, VFS file systems, execution engines — is itself a plugin registered in a central **Plugin Registry**. This design means you can extend Hop in any of these areas without touching the core, and your plugin will appear in the GUI, be serializable, and integrate with the logging, metadata, and variable systems automatically.
+
+## The Plugin Registry
+
+The `PluginRegistry` is a singleton that tracks every loaded plugin, organized by plugin type. It also manages the class loaders created for each plugin, preventing duplication. You can obtain the registry from anywhere in Hop code:
+
+```java
+PluginRegistry registry = PluginRegistry.getInstance();
+
+// List all registered transforms
+List<IPlugin> transforms = registry.getPlugins(TransformPluginType.class);
+
+// Find a specific plugin by ID
+IPlugin plugin = registry.findPluginWithId(TransformPluginType.class, "RowGenerator");
+
+// Instantiate a plugin class
+ITransformMeta meta = registry.loadClass(plugin, ITransformMeta.class);
+```
+
+The `IPlugin` interface exposes the fields Hop copies from your plugin's annotation at discovery time.
+
+<Note>
+The registry is initialized once during `HopEnvironment.init()`. Always call this before using any Hop APIs in standalone programs.
+</Note>
+
+## Plugin types
+
+Each of the 20+ extension areas in Hop has a corresponding **plugin type** — a class implementing `IPluginType<T extends Annotation>`. The plugin type is responsible for finding plugins of its kind and registering them in the registry.
+
+<AccordionGroup>
+  <Accordion title="Pipeline transforms">
+    `TransformPluginType` — registered with `@Transform`. These are the building blocks of data pipelines: reading, transforming, and writing rows.
+  </Accordion>
+  <Accordion title="Workflow actions">
+    `ActionPluginType` — registered with `@Action`. Actions are the steps inside a workflow: running pipelines, executing scripts, checking conditions, sending files.
+  </Accordion>
+  <Accordion title="Database types">
+    `DatabasePluginType` — registered with `@DatabaseMeta`. Supports different relational databases with their own SQL dialects, JDBC drivers, and capabilities.
+  </Accordion>
+  <Accordion title="Execution engines">
+    `PipelineEnginePluginType` and `WorkflowEnginePluginType` — registered with `@PipelineEngine` / `@WorkflowEngine`. Determines how pipelines and workflows are executed (locally, on Spark, Flink, Dataflow, etc.).
+  </Accordion>
+  <Accordion title="Metadata types">
+    `MetadataPluginType` — registered with `@HopMetadata`. Defines named, serialized configuration objects (connection details, partition schemas, etc.) that appear in the **Metadata** perspective.
+  </Accordion>
+  <Accordion title="VFS file systems">
+    `VfsPluginType` — registered with `@HopVfs`. Pluggable Apache Commons VFS providers (S3, Azure Blob, Google Cloud Storage, etc.).
+  </Accordion>
+  <Accordion title="Other plugin areas">
+    Additional types include: `LoggingPluginType`, `CompressionPluginType`, `PasswordEncoderPluginType`, `PartitionerPluginType`, `ExtensionPointPluginType`, `PerspectivePluginType`, and more.
+  </Accordion>
+</AccordionGroup>
+
+## Plugin IPlugin fields
+
+The `IPlugin` interface exposes the metadata copied from your annotation at discovery time:
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `ids` | `String[]` | Yes | One or more unique IDs. Multiple IDs let you merge old plugins while preserving backward compatibility. |
+| `name` | `String` | No | Display name shown in the GUI. |
+| `description` | `String` | No | Extended description shown in tooltips and dialogs. |
+| `category` | `String` | No | Groups plugins in the GUI (e.g. "Input", "Output", "Utility"). |
+| `imageFile` | `String` | No | Path to an SVG icon. |
+| `documentationUrl` | `String` | No | URL opened when the user clicks the help icon. |
+| `keywords` | `String[]` | No | Search keywords to help users find the plugin in the GUI. |
+| `nativePlugin` | `boolean` | No (default `false`) | `true` for plugins discovered via XML rather than folder scanning. |
+
+## How plugins are discovered
+
+Hop uses two complementary discovery strategies:
+
+<Tabs>
+  <Tab title="Annotation scanning (external plugins)">
+    Hop scans subdirectories inside the `plugins/` folder of the installation. Each subdirectory should contain a JAR (or JARs) with classes annotated with the appropriate plugin type annotation (e.g. `@Transform`, `@Action`, `@HopMetadata`). Hop finds these classes, reads their annotations, and registers them.
+
+    This is the standard approach for plugins that live outside the main Hop repository.
+
+    ```
+    $HOP_HOME/
+    └── plugins/
+        └── my-transform/
+            └── my-transform-1.0.jar
+    ```
+
+    You can add extra plugin directories by setting the system property `HOP_PLUGIN_BASE_FOLDERS` (comma-separated paths).
+  </Tab>
+  <Tab title="XML declaration (core/internal plugins)">
+    Core plugins included in the Hop classpath are described in XML files, which the plugin type reads during initialization. The XML file location is defined by `getXmlPluginFile()` on the plugin type class. Examples:
+
+    - `core/src/resources/hop-core-plugins.xml`
+    - `engine/src/resources/hop-metadata-plugins.xml`
+    - `ui/src/resources/hop-gui-plugins.xml`
+
+    This approach is used only for built-in plugins that are always on the classpath. For new external plugins, use annotation scanning instead.
+  </Tab>
+</Tabs>
+
+## Where plugins live in the repository
+
+All optional plugins in the Apache Hop source tree live under `plugins/`, organized into categories:
+
+| Folder | Plugin category |
+|---|---|
+| `plugins/transforms/` | Pipeline transforms |
+| `plugins/actions/` | Workflow actions |
+| `plugins/engines/` | Pipeline and workflow engines |
+| `plugins/databases/` | Relational database types |
+| `plugins/vfs/` | Virtual file system providers |
+| `plugins/misc/` | Miscellaneous plugins |
+
+## Setting up a development environment
+
+<Steps>
+  <Step title="Install prerequisites">
+    You need **Java 21** (the Hop build target) and **Maven 3.8+**. Hop uses `google-java-format` for code formatting; install the IntelliJ IDEA plugin from **File → Settings → Plugins** and search for `google-java-format`.
+  </Step>
+  <Step title="Clone the repository">
+    Fork the [apache/hop](https://github.com/apache/hop) repository on GitHub, then clone your fork:
+
+    ```bash
+    git clone git@github.com:YOUR_ACCOUNT/hop.git
+    cd hop
+    ```
+
+    Add the upstream remote so you can pull updates:
+
+    ```bash
+    git remote add upstream git@github.com:apache/hop.git
+    ```
+  </Step>
+  <Step title="Build the project">
+    Run a full build including tests:
+
+    ```bash
+    mvn clean install
+    ```
+
+    For faster iteration during development, skip tests and run with parallel threads:
+
+    ```bash
+    mvn -T4 -DskipTests=true clean install
+    ```
+
+    After a successful build, you can run the Hop GUI from `assemblies/client/target/`:
+
+    ```bash
+    cd assemblies/client/target && unzip hop-client-*.zip && cd hop
+    ./hop-gui.sh   # Linux/macOS
+    hop-gui.bat    # Windows
+    ```
+  </Step>
+  <Step title="Set the Apache license header">
+    All source files contributed to the Hop repository must carry the Apache License 2.0 header. Configure IntelliJ IDEA under **File → Settings → Editor → Copyright**, create a profile named `APL`, and paste in the license text.
+
+    For `.hpl` and `.hwf` sample files, set the environment variable `HOP_LICENSE_HEADER_FILE` to a file containing the license header text.
+  </Step>
+  <Step title="Add your plugin module">
+    Create your plugin as a new Maven sub-module under the appropriate `plugins/` category. Update the parent `pom.xml` to include it, and add a corresponding entry in `assemblies/plugins/` so it's included in the distribution ZIP.
+  </Step>
+</Steps>
+
+<Tip>
+For plugins that cannot be included in the Hop repository (e.g. those using Category B or X Apache-licensed dependencies), clone the [hop-plugin-sample](https://github.com/project-hop/hop-plugin-sample) skeleton repository instead. It provides a ready-made multi-module Maven project with one sample transform and one sample action.
+</Tip>
+
+## Plugin type guides
+
+<CardGroup cols={3}>
+  <Card title="Transform plugin" icon="arrow-right-arrow-left" href="/developer/transform-plugin">
+    Build a custom pipeline transform with `ITransform`, `ITransformMeta`, and `ITransformData`.
+  </Card>
+  <Card title="Action plugin" icon="play" href="/developer/action-plugin">
+    Build a custom workflow action with `ActionBase` and the `execute()` method.
+  </Card>
+  <Card title="Metadata plugin" icon="database" href="/developer/metadata-plugin">
+    Define custom named configuration objects that appear in the Metadata perspective.
+  </Card>
+</CardGroup>
